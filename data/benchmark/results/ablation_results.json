@@ -1,0 +1,231 @@
+{
+  "benchmark_date": "2026-12-31T08:43:22.481274+00:00",
+  "dataset_version": "benchmark_v1",
+  "dataset_split": "test",
+  "n_questions": 139,
+  "review_status": "candidate_synthetic",
+  "config": {
+    "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+    "reranker_model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+    "llm_model": "phi3:mini",
+    "dense_top_k": 20,
+    "bm25_top_k": 20,
+    "rrf_k": 60,
+    "rerank_candidates": 15,
+    "final_top_k": 5,
+    "evidence_min_score": 0.35
+  },
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "device": "cpu"
+  },
+  "modes": [
+    {
+      "mode": "dense",
+      "metric_type": "deterministic",
+      "n_questions": 139,
+      "retrieval_metrics": {
+        "recall@1": 0.2696629213483146,
+        "precision@1": 0.2696629213483146,
+        "hit@1": 0.2696629213483146,
+        "recall@3": 0.3258426966292135,
+        "precision@3": 0.10861423220973782,
+        "hit@3": 0.3258426966292135,
+        "recall@5": 0.3707865168539326,
+        "precision@5": 0.07415730337078652,
+        "hit@5": 0.3707865168539326,
+        "recall@10": 0.42134831460674155,
+        "precision@10": 0.04269662921348315,
+        "hit@10": 0.42696629213483145,
+        "mrr@10": 0.3067950775815944,
+        "ndcg@10": 0.33339087872377526
+      },
+      "refusal_metrics": {
+        "correct_refusal_rate": 0.78,
+        "false_refusal_rate": 0.6067415730337079,
+        "answerability_precision": 0.7608695652173914,
+        "answerability_recall": 0.39325842696629215,
+        "answerability_f1": 0.5185185185185185,
+        "tp": 35,
+        "fp": 11,
+        "tn": 39,
+        "fn": 54
+      },
+      "latency_ms": {
+        "retrieval_p50": 13.290600007167086,
+        "retrieval_p95": 15.897469998162705,
+        "rerank_p50": 0.0,
+        "rerank_p95": 0.0,
+        "total_p50": 13.466500007780269,
+        "total_p95": 16.08760000381153
+      },
+      "error_count": 77
+    },
+    {
+      "mode": "bm25",
+      "metric_type": "deterministic",
+      "n_questions": 139,
+      "retrieval_metrics": {
+        "recall@1": 0.4157303370786517,
+        "precision@1": 0.4157303370786517,
+        "hit@1": 0.4157303370786517,
+        "recall@3": 0.6348314606741573,
+        "precision@3": 0.21348314606741572,
+        "hit@3": 0.6404494382022472,
+        "recall@5": 0.6685393258426966,
+        "precision@5": 0.1348314606741573,
+        "hit@5": 0.6741573033707865,
+        "recall@10": 0.7640449438202247,
+        "precision@10": 0.07865168539325842,
+        "hit@10": 0.7865168539325843,
+        "mrr@10": 0.5333333333333333,
+        "ndcg@10": 0.5868035515568504
+      },
+      "refusal_metrics": {
+        "correct_refusal_rate": 0.82,
+        "false_refusal_rate": 0.5393258426966292,
+        "answerability_precision": 0.82,
+        "answerability_recall": 0.4606741573033708,
+        "answerability_f1": 0.5899280575539568,
+        "tp": 41,
+        "fp": 9,
+        "tn": 41,
+        "fn": 48
+      },
+      "latency_ms": {
+        "retrieval_p50": 0.6098000012570992,
+        "retrieval_p95": 1.2846600016928278,
+        "rerank_p50": 0.0,
+        "rerank_p95": 0.0,
+        "total_p50": 0.7923999946797267,
+        "total_p95": 1.4405199952307157
+      },
+      "error_count": 63
+    },
+    {
+      "mode": "dense_rerank",
+      "metric_type": "deterministic",
+      "n_questions": 139,
+      "retrieval_metrics": {
+        "recall@1": 0.3595505617977528,
+        "precision@1": 0.3595505617977528,
+        "hit@1": 0.3595505617977528,
+        "recall@3": 0.4044943820224719,
+        "precision@3": 0.1348314606741573,
+        "hit@3": 0.4044943820224719,
+        "recall@5": 0.4044943820224719,
+        "precision@5": 0.08089887640449439,
+        "hit@5": 0.4044943820224719,
+        "recall@10": 0.4157303370786517,
+        "precision@10": 0.04157303370786517,
+        "hit@10": 0.4157303370786517,
+        "mrr@10": 0.37988228999464957,
+        "ndcg@10": 0.3887100319154635
+      },
+      "refusal_metrics": {
+        "correct_refusal_rate": 0.98,
+        "false_refusal_rate": 0.550561797752809,
+        "answerability_precision": 0.975609756097561,
+        "answerability_recall": 0.449438202247191,
+        "answerability_f1": 0.6153846153846153,
+        "tp": 40,
+        "fp": 1,
+        "tn": 49,
+        "fn": 49
+      },
+      "latency_ms": {
+        "retrieval_p50": 13.536099999328144,
+        "retrieval_p95": 17.651889992703214,
+        "rerank_p50": 239.77780000132043,
+        "rerank_p95": 347.9332700066152,
+        "total_p50": 253.24890000047162,
+        "total_p95": 365.7894799951464
+      },
+      "error_count": 67
+    },
+    {
+      "mode": "hybrid",
+      "metric_type": "deterministic",
+      "n_questions": 139,
+      "retrieval_metrics": {
+        "recall@1": 0.3595505617977528,
+        "precision@1": 0.3595505617977528,
+        "hit@1": 0.3595505617977528,
+        "recall@3": 0.48314606741573035,
+        "precision@3": 0.16104868913857676,
+        "hit@3": 0.48314606741573035,
+        "recall@5": 0.5561797752808989,
+        "precision@5": 0.11235955056179775,
+        "hit@5": 0.5617977528089888,
+        "recall@10": 0.6910112359550562,
+        "precision@10": 0.0696629213483146,
+        "hit@10": 0.6966292134831461,
+        "mrr@10": 0.4514758337792045,
+        "ndcg@10": 0.5074339893826728
+      },
+      "refusal_metrics": {
+        "correct_refusal_rate": 0.34,
+        "false_refusal_rate": 0.033707865168539325,
+        "answerability_precision": 0.7226890756302521,
+        "answerability_recall": 0.9662921348314607,
+        "answerability_f1": 0.8269230769230769,
+        "tp": 86,
+        "fp": 33,
+        "tn": 17,
+        "fn": 3
+      },
+      "latency_ms": {
+        "retrieval_p50": 16.163699998287484,
+        "retrieval_p95": 20.83714000909822,
+        "rerank_p50": 0.0,
+        "rerank_p95": 0.0,
+        "total_p50": 16.410500000347383,
+        "total_p95": 21.023570009856485
+      },
+      "error_count": 75
+    },
+    {
+      "mode": "hybrid_rerank",
+      "metric_type": "deterministic",
+      "n_questions": 139,
+      "retrieval_metrics": {
+        "recall@1": 0.550561797752809,
+        "precision@1": 0.550561797752809,
+        "hit@1": 0.550561797752809,
+        "recall@3": 0.6797752808988764,
+        "precision@3": 0.2284644194756554,
+        "hit@3": 0.6853932584269663,
+        "recall@5": 0.7247191011235955,
+        "precision@5": 0.14606741573033707,
+        "hit@5": 0.7303370786516854,
+        "recall@10": 0.7247191011235955,
+        "precision@10": 0.07303370786516854,
+        "hit@10": 0.7303370786516854,
+        "mrr@10": 0.6224719101123596,
+        "ndcg@10": 0.646846624341821
+      },
+      "refusal_metrics": {
+        "correct_refusal_rate": 0.98,
+        "false_refusal_rate": 0.4606741573033708,
+        "answerability_precision": 0.9795918367346939,
+        "answerability_recall": 0.5393258426966292,
+        "answerability_f1": 0.6956521739130433,
+        "tp": 48,
+        "fp": 1,
+        "tn": 49,
+        "fn": 41
+      },
+      "latency_ms": {
+        "retrieval_p50": 14.458699995884672,
+        "retrieval_p95": 18.984530000307128,
+        "rerank_p50": 236.2139000033494,
+        "rerank_p95": 320.9491000030539,
+        "total_p50": 250.03559999458957,
+        "total_p95": 337.4997700098902
+      },
+      "error_count": 46
+    }
+  ],
+  "llm_sample_evaluation": null
+}
