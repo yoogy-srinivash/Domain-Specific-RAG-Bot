@@ -10,6 +10,10 @@ venv/
 .env
 .venv/
 
+# Isolated runtime indexes, benchmark PDFs, and private user uploads (never commit!)
+storage/
+data/uploads/
+data/benchmark/corpus/
 chroma_store/
 data/bm25_index.json
 data/rag_logs.sqlite3

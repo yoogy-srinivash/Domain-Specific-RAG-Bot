@@ -122,7 +122,7 @@ def create_app(service_override: Optional[RAGService] = None) -> FastAPI:
         if len(content) == 0:
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
-        dest_dir = Path(settings.data_dir)
+        dest_dir = Path(settings.user_uploads_dir)
         dest_dir.mkdir(parents=True, exist_ok=True)
         dest_path = dest_dir / safe_name
         dest_path.write_bytes(content)
@@ -138,7 +138,7 @@ def create_app(service_override: Optional[RAGService] = None) -> FastAPI:
     async def delete_document(request: Request, doc_id: str):
         svc = get_service(request)
         res = await anyio.to_thread.run_sync(svc.ingestion.delete_document, doc_id)
-        if res["deleted_chunks"] == 0:
+        if res["deleted_chunks"] == 0 and not res.get("deleted_files"):
             raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found.")
         return {"status": "deleted", "identifier": doc_id, **res}
 

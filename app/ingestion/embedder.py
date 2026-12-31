@@ -28,8 +28,8 @@ class VectorStoreManager:
         embedding_model: Any = None,
     ):
         settings = get_settings()
-        self.persist_directory = str(persist_directory or settings.chroma_persist_dir)
-        self.collection_name = collection_name or settings.chroma_collection_name
+        self.persist_directory = str(persist_directory or settings.user_chroma_dir)
+        self.collection_name = collection_name or settings.user_chroma_collection
         self.embedding_model_name = embedding_model_name or settings.embedding_model_name
         self.device = device or settings.resolve_device()
         self._embedding_model = embedding_model
@@ -43,6 +43,28 @@ class VectorStoreManager:
             name=self.collection_name,
             metadata={"hnsw:space": "cosine"},
         )
+
+    @classmethod
+    def for_benchmark(cls, embedding_model: Any = None) -> "VectorStoreManager":
+        """Create a VectorStoreManager strictly isolated to benchmark storage."""
+        settings = get_settings()
+        return cls(
+            persist_directory=settings.benchmark_chroma_dir,
+            collection_name=settings.benchmark_chroma_collection,
+            embedding_model=embedding_model,
+        )
+
+    def get_document_sources(self, identifier: str) -> list[str]:
+        """Resolve all unique source filenames matching a document_id or source name."""
+        all_items = self.collection.get(include=["metadatas"])
+        sources: set[str] = set()
+        for meta in all_items.get("metadatas", []):
+            meta = meta or {}
+            if meta.get("document_id") == identifier or meta.get("source") == identifier:
+                src = meta.get("source")
+                if src:
+                    sources.add(str(src))
+        return sorted(sources)
 
     @property
     def embedding_model(self) -> SentenceTransformer:

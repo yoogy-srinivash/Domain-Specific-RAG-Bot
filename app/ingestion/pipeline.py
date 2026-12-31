@@ -1,4 +1,4 @@
-"""Idempotent ingestion pipeline with CLI support, duplicate detection, and BM25 sync."""
+"""Idempotent ingestion pipeline with isolated user/benchmark storage and BM25 sync."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Any, Optional
 
-from app.config import get_settings
+from app.config import StorageScope, get_settings
 from app.ingestion.chunker import chunk_documents
 from app.ingestion.embedder import VectorStoreManager
 from app.ingestion.loader import load_documents, load_file
@@ -17,25 +17,62 @@ logger = get_logger("ingestion.pipeline")
 
 
 class IngestionPipeline:
-    """Coordinates document extraction, chunking, ChromaDB upsert, and BM25 sync."""
+    """Coordinates extraction, chunking, ChromaDB upsert, BM25 sync, and safe deletion.
+
+    Always scoped explicitly to either:
+    - `user` (default): `data/uploads/`, `storage/user_chroma/`, `storage/user_bm25/`
+    - `benchmark`: `data/benchmark/corpus/`, `storage/benchmark_chroma/`, `storage/benchmark_bm25/`
+    """
 
     def __init__(
         self,
         vector_store: Optional[VectorStoreManager] = None,
         bm25_retriever: Optional[BM25Retriever] = None,
+        data_dir: Optional[str | Path] = None,
+        scope: StorageScope = "user",
     ):
         self.settings = get_settings()
-        self.vector_store = vector_store or VectorStoreManager()
-        self.bm25_retriever = bm25_retriever or BM25Retriever(
-            index_path=self.settings.bm25_index_path
+        self.scope: StorageScope = scope
+        paths = self.settings.resolve_storage_paths(scope)
+
+        self.data_dir = Path(data_dir or paths["data_dir"])
+        self.vector_store = (
+            vector_store
+            if vector_store is not None
+            else VectorStoreManager(
+                persist_directory=paths["chroma_dir"],
+                collection_name=str(paths["collection_name"]),
+            )
+        )
+        self.bm25_retriever = (
+            bm25_retriever
+            if bm25_retriever is not None
+            else BM25Retriever(index_path=paths["bm25_path"])
+        )
+
+    @classmethod
+    def for_benchmark(cls, embedding_model: Any = None) -> "IngestionPipeline":
+        """Create an IngestionPipeline strictly isolated to benchmark storage."""
+        settings = get_settings()
+        paths = settings.resolve_storage_paths("benchmark")
+        return cls(
+            vector_store=VectorStoreManager.for_benchmark(embedding_model=embedding_model),
+            bm25_retriever=BM25Retriever(index_path=paths["bm25_path"]),
+            data_dir=paths["data_dir"],
+            scope="benchmark",
         )
 
     def sync_bm25(self) -> int:
-        """Rebuild and persist BM25 index strictly from current ChromaDB chunks."""
+        """Rebuild and persist BM25 index strictly from this pipeline's ChromaDB chunks."""
         all_chunks = self.vector_store.get_all_chunks()
         self.bm25_retriever.build_index(all_chunks)
-        self.bm25_retriever.save()
-        logger.info("Synchronized BM25 index with %d ChromaDB chunks", len(all_chunks))
+        if self.bm25_retriever.index_path:
+            self.bm25_retriever.save()
+        logger.info(
+            "Synchronized %s BM25 index with %d ChromaDB chunks",
+            self.scope,
+            len(all_chunks),
+        )
         return len(all_chunks)
 
     def check_consistency(self) -> dict[str, Any]:
@@ -46,6 +83,7 @@ class IngestionPipeline:
         missing_in_bm25 = sorted(chroma_ids - bm25_ids)
         extra_in_bm25 = sorted(bm25_ids - chroma_ids)
         return {
+            "scope": self.scope,
             "consistent": len(missing_in_bm25) == 0 and len(extra_in_bm25) == 0,
             "chroma_count": len(chroma_ids),
             "bm25_count": len(bm25_ids),
@@ -77,7 +115,6 @@ class IngestionPipeline:
                 "chunks_indexed": 0,
             }
 
-        # Remove older version of same filename before re-indexing
         if force:
             self.vector_store.delete_document(path.name)
 
@@ -94,16 +131,29 @@ class IngestionPipeline:
             "content_hash": file_hash,
         }
 
-    def ingest_directory(self, data_dir: Optional[str | Path] = None, reindex: bool = False) -> dict[str, Any]:
-        """Ingest all supported documents in a directory."""
-        target = Path(data_dir or self.settings.data_dir)
+    def ingest_directory(
+        self,
+        data_dir: Optional[str | Path] = None,
+        reindex: bool = False,
+    ) -> dict[str, Any]:
+        """Ingest all supported documents strictly inside the target storage directory."""
+        target = Path(data_dir) if data_dir is not None else self.data_dir
+        target.mkdir(parents=True, exist_ok=True)
+
         if reindex:
-            logger.info("Resetting vector store for clean reindex...")
+            logger.info("Resetting %s vector store for clean reindex of %s...", self.scope, target)
             self.vector_store.reset_collection()
 
         pages = load_documents(target)
         if not pages:
-            return {"status": "empty", "files_processed": 0, "chunks_indexed": 0}
+            bm25_count = self.sync_bm25()
+            return {
+                "status": "empty",
+                "scope": self.scope,
+                "files_processed": 0,
+                "chunks_indexed": 0,
+                "bm25_synced_chunks": bm25_count,
+            }
 
         by_source: dict[str, list] = {}
         for p in pages:
@@ -125,45 +175,82 @@ class IngestionPipeline:
         bm25_count = self.sync_bm25()
         return {
             "status": "complete",
+            "scope": self.scope,
             "files_processed": len(by_source),
             "chunks_indexed": total_chunks,
             "bm25_synced_chunks": bm25_count,
             "details": results,
         }
 
-    def delete_document(self, identifier: str) -> dict[str, Any]:
-        """Delete a document from ChromaDB and re-sync BM25."""
-        deleted = self.vector_store.delete_document(identifier)
+    def _delete_managed_file(self, filename: str) -> bool:
+        """Delete a file ONLY if it resolves strictly inside `self.data_dir`."""
+        try:
+            managed_root = self.data_dir.resolve()
+            candidate = (self.data_dir / Path(filename).name).resolve()
+            if managed_root not in candidate.parents:
+                logger.warning("Refusing to delete path outside managed storage: %s", candidate)
+                return False
+            if candidate.exists() and candidate.is_file():
+                candidate.unlink()
+                logger.info("Deleted managed file: %s", candidate)
+                return True
+        except Exception as exc:
+            logger.warning("Could not delete managed file '%s': %s", filename, exc)
+        return False
+
+    def delete_document(self, identifier: str, delete_file: bool = True) -> dict[str, Any]:
+        """Delete a document from ChromaDB, BM25, and (optionally) application-managed disk storage."""
+        sources_to_remove = set(self.vector_store.get_document_sources(identifier))
+        # Also handle direct filename match if the file exists in managed storage
+        if Path(identifier).name == identifier:
+            sources_to_remove.add(identifier)
+
+        deleted_chunks = self.vector_store.delete_document(identifier)
         bm25_count = self.sync_bm25()
+
+        deleted_files: list[str] = []
+        if delete_file:
+            for src in sorted(sources_to_remove):
+                if self._delete_managed_file(src):
+                    deleted_files.append(src)
+
         return {
-            "deleted_chunks": deleted,
+            "scope": self.scope,
+            "deleted_chunks": deleted_chunks,
+            "deleted_files": deleted_files,
             "bm25_synced_chunks": bm25_count,
         }
 
 
-def run_ingestion(reindex: bool = False, data_dir: Optional[str] = None) -> dict[str, Any]:
+def run_ingestion(
+    reindex: bool = False,
+    data_dir: Optional[str] = None,
+    scope: StorageScope = "user",
+) -> dict[str, Any]:
     """Convenience entrypoint for CLI and scripts."""
-    return IngestionPipeline().ingest_directory(data_dir=data_dir, reindex=reindex)
+    return IngestionPipeline(scope=scope).ingest_directory(data_dir=data_dir, reindex=reindex)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Domain-Specific RAG Document Ingestion CLI")
+    parser.add_argument("--scope", choices=["user", "benchmark"], default="user", help="Target isolated storage")
     parser.add_argument("--dir", type=str, default=None, help="Directory containing PDF/TXT/MD files")
     parser.add_argument("--file", type=str, default=None, help="Single file to ingest")
     parser.add_argument("--reindex", action="store_true", help="Reset collection and reindex all files")
     parser.add_argument("--force", action="store_true", help="Force re-indexing of a single file")
     parser.add_argument("--delete", type=str, default=None, help="Delete by document_id or filename")
+    parser.add_argument("--keep-file", action="store_true", help="Keep disk file when deleting from indexes")
     parser.add_argument("--sync-bm25", action="store_true", help="Rebuild BM25 index from ChromaDB")
     parser.add_argument("--check", action="store_true", help="Check ChromaDB/BM25 consistency")
     args = parser.parse_args()
 
-    pipeline = IngestionPipeline()
+    pipeline = IngestionPipeline(scope=args.scope)
     if args.delete:
-        print(pipeline.delete_document(args.delete))
+        print(pipeline.delete_document(args.delete, delete_file=not args.keep_file))
     elif args.check:
         print(pipeline.check_consistency())
     elif args.sync_bm25:
-        print({"bm25_synced_chunks": pipeline.sync_bm25()})
+        print({"scope": args.scope, "bm25_synced_chunks": pipeline.sync_bm25()})
     elif args.file:
         print(pipeline.ingest_file(args.file, force=args.force))
     else:

@@ -1,0 +1,62 @@
+{
+  "manifest_version": "1.0",
+  "generated_at": "2026-12-31T09:11:32.484038+00:00",
+  "corpus_dir": "data\\benchmark\\corpus",
+  "document_count": 3,
+  "documents": [
+    {
+      "filename": "Week1_PythonBasics.pdf",
+      "size_bytes": 4039090,
+      "sha256": "33fcbdb7a8dd1f51f55b866648319bcbc325630626f0dbf11af148ced7cfedac",
+      "source_url": "local_course_material",
+      "version": "v1",
+      "license": "user_provided_course_notes",
+      "redistribution_permission": "verify_before_public_redistribution"
+    },
+    {
+      "filename": "Week2_Python.pdf",
+      "size_bytes": 125071,
+      "sha256": "a4fc98e4498a4f2d54ad0438c23c047c0e3605cb25c176bcad531011db560847",
+      "source_url": "local_course_material",
+      "version": "v1",
+      "license": "user_provided_course_notes",
+      "redistribution_permission": "verify_before_public_redistribution"
+    },
+    {
+      "filename": "Week3_VersionControl.pdf",
+      "size_bytes": 910227,
+      "sha256": "226682b5b85b065789f24a53e67105fa9f7a44c4a0e838e6a5fdefbc350b06e7",
+      "source_url": "local_course_material",
+      "version": "v1",
+      "license": "user_provided_course_notes",
+      "redistribution_permission": "verify_before_public_redistribution"
+    }
+  ],
+  "recommended_public_expansion_catalog": [
+    {
+      "filename": "python_glossary.md",
+      "source_url": "https://docs.python.org/3/glossary.html",
+      "version": "Python 3.12",
+      "license": "PSF-2.0",
+      "redistribution": "allowed_with_attribution",
+      "notes": "Official Python Glossary"
+    },
+    {
+      "filename": "git_book_intro.md",
+      "source_url": "https://git-scm.com/book/en/v2",
+      "version": "Pro Git 2nd Edition",
+      "license": "CC-BY-NC-SA-3.0",
+      "redistribution": "non_commercial_with_attribution",
+      "notes": "Pro Git documentation"
+    },
+    {
+      "filename": "fastapi_tutorial.md",
+      "source_url": "https://fastapi.tiangolo.com/tutorial/",
+      "version": "latest",
+      "license": "MIT",
+      "redistribution": "allowed_with_attribution",
+      "notes": "FastAPI official tutorial"
+    }
+  ],
+  "expansion_target": "20-50 documents / 1,000-5,000 chunks from permissively licensed docs"
+}

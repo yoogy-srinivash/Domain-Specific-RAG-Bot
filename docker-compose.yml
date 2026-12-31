@@ -8,12 +8,16 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       - OLLAMA_BASE_URL=http://host.docker.internal:11434
-      - CHROMA_PERSIST_DIR=/app/chroma_store
-      - BM25_INDEX_PATH=/app/data/bm25_index.json
+      - USER_UPLOADS_DIR=/app/data/uploads
+      - USER_CHROMA_DIR=/app/storage/user_chroma
+      - USER_BM25_INDEX_PATH=/app/storage/user_bm25/bm25_index.json
+      - BENCHMARK_CORPUS_DIR=/app/data/benchmark/corpus
+      - BENCHMARK_CHROMA_DIR=/app/storage/benchmark_chroma
+      - BENCHMARK_BM25_INDEX_PATH=/app/storage/benchmark_bm25/bm25_index.json
       - DATABASE_URL=sqlite:////app/data/rag_logs.sqlite3
     volumes:
-      - chroma_data:/app/chroma_store
-      - app_data:/app/data
+      - user_uploads:/app/data/uploads
+      - storage_data:/app/storage
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -28,5 +32,5 @@ services:
       - backend
 
 volumes:
-  chroma_data:
-  app_data:
+  user_uploads:
+  storage_data:

@@ -34,17 +34,39 @@ class RetrievalPipeline:
         auto_sync_bm25: bool = True,
     ):
         self.settings = get_settings()
-        self.vector_store = vector_store or (
-            dense_retriever.vector_store if dense_retriever else VectorStoreManager()
+        self.vector_store = (
+            vector_store
+            if vector_store is not None
+            else (
+                dense_retriever.vector_store
+                if dense_retriever is not None
+                else VectorStoreManager()
+            )
         )
-        self.dense_retriever = dense_retriever or DenseRetriever(vector_store=self.vector_store)
-        self.bm25_retriever = bm25_retriever or BM25Retriever(
-            index_path=self.settings.bm25_index_path
+        self.dense_retriever = (
+            dense_retriever
+            if dense_retriever is not None
+            else DenseRetriever(vector_store=self.vector_store)
+        )
+        self.bm25_retriever = (
+            bm25_retriever
+            if bm25_retriever is not None
+            else BM25Retriever(index_path=self.settings.user_bm25_index_path)
         )
         self.reranker = reranker or CrossEncoderReranker()
 
         if auto_sync_bm25 and len(self.bm25_retriever) == 0 and self.vector_store.count() > 0:
             self.sync_bm25()
+
+    @classmethod
+    def for_benchmark(cls, auto_sync_bm25: bool = True) -> "RetrievalPipeline":
+        """Create a RetrievalPipeline strictly isolated to benchmark ChromaDB & BM25 storage."""
+        settings = get_settings()
+        return cls(
+            vector_store=VectorStoreManager.for_benchmark(),
+            bm25_retriever=BM25Retriever(index_path=settings.benchmark_bm25_index_path),
+            auto_sync_bm25=auto_sync_bm25,
+        )
 
     def sync_bm25(self) -> int:
         """Keep sparse BM25 index synchronized with ChromaDB."""

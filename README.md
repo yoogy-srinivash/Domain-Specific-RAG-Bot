@@ -61,9 +61,11 @@ $$
 
 ---
 
-## Measured Benchmark Results (Held-Out Test Split)
+## Measured Benchmark Results
 
-Executed on CPU (`sentence-transformers/all-MiniLM-L6-v2`, `cross-encoder/ms-marco-MiniLM-L-6-v2`) against the 201 indexed chunks from the 3 included course PDFs (`benchmark_v1`, `test` split, `n=139`, `review_status: candidate_synthetic`):
+> **Versioning Note:** `benchmark_v1` results are preserved as a historical baseline. During the Stage-2 audit, `benchmark_v1` was found to contain 26 duplicate texts (only 174 unique of 200) and 18 dev/test exact leaks. All calibration and optimization decisions were performed strictly on **`benchmark_v2`** (`200/200` unique, `0` duplicates, `0` dev/test leaks).
+
+### A. Historical Baseline — `benchmark_v1` (`test` split, `n=139`, CPU, legacy index)
 
 | Mode | Recall@1 | Recall@3 | Recall@5 | Recall@10 | MRR@10 | nDCG@10 | Correct Refusal | False Refusal | Ans. F1 | p50 (ms) | p95 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -71,20 +73,26 @@ Executed on CPU (`sentence-transformers/all-MiniLM-L6-v2`, `cross-encoder/ms-mar
 | `bm25` | 0.4157 | 0.6348 | 0.6685 | 0.7640 | 0.5333 | 0.5868 | 0.8200 | 0.5393 | 0.5899 | 0.8 | 1.4 |
 | `dense_rerank` | 0.3596 | 0.4045 | 0.4045 | 0.4157 | 0.3799 | 0.3887 | 0.9800 | 0.5506 | 0.6154 | 253.2 | 365.8 |
 | `hybrid` | 0.3596 | 0.4831 | 0.5562 | 0.6910 | 0.4515 | 0.5074 | 0.3400 | 0.0337 | 0.8269 | 16.4 | 21.0 |
-| `hybrid_rerank` | **0.5506** | **0.6798** | **0.7247** | 0.7247 | **0.6225** | **0.6468** | **0.9800** | 0.4607 | 0.6957 | 250.0 | 337.5 |
+| `hybrid_rerank` | 0.5506 | 0.6798 | 0.7247 | 0.7247 | 0.6225 | 0.6468 | 0.9800 | 0.4607 | 0.6957 | 250.0 | 337.5 |
 
-**Key Takeaways:**
-- `hybrid_rerank` improves **Recall@5** from `0.3708` (`dense`) to **`0.7247`** (+0.3539 absolute) and **MRR@10** from `0.3068` to **`0.6225`**.
-- **BM25 (`0.6685` R@5)** strongly outperforms dense-only (`0.3708` R@5) on technical Python/Git terminology.
-- The default evidence gate achieves **`0.9800` correct refusal** with `hybrid_rerank`, at the cost of a `0.4607` false refusal rate on synthetic paraphrases/multi-doc queries and ~250 ms CPU reranking latency.
-- Uncomputed LLM-judged metrics (e.g., RAGAS) are intentionally reported as `N/A`.
+### B. Evidence Gate Calibration — `benchmark_v2` (tuned on `dev` `n=62` via 5-fold GroupKFold, held-out `test` `n=138`)
 
-Charts and full artifacts are generated in `data/benchmark/results/`:
-- `ablation_results.json`
-- `ablation_summary.csv`
-- `ablation_report.md`
-- `per_question_errors.json`
-- `retrieval_comparison.png` & `latency_comparison.png`
+| Evidence Gate | Correct Refusal | False Refusal | Ans. Precision | Ans. Recall | Ans. F1 | Brier | AP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Heuristic default (`t=0.35`) | 0.9184 | 0.3708 | 0.9333 | 0.6292 | 0.7517 | N/A | N/A |
+| Heuristic (dev-tuned `t=0.186`) | 0.5714 | 0.0787 | 0.7961 | 0.9213 | 0.8542 | N/A | N/A |
+| Cross-encoder logit (`t=-7.37`) | 0.6122 | 0.0562 | 0.8155 | 0.9438 | 0.8750 | N/A | N/A |
+| **Logistic Regression (`t=0.52`)** | 0.7347 | **0.0899** | **0.8617** | 0.9101 | **0.8852** | **0.1233** | **0.9358** |
+| Calibrated LR (`t=0.56`) | 0.7347 | 0.1461 | 0.8539 | 0.8539 | 0.8539 | 0.1270 | 0.9342 |
+
+### C. Retrieval Optimization — `benchmark_v2` (selected on `dev`, evaluated once on `test`)
+
+- **Selected on `dev`:** `hybrid_rr_k20` (`w_dense=1.0`, `w_bm25=1.0`, `rerank_candidates=20`) — dev `R@5=0.6098`, `MRR@10=0.5142`, `nDCG@10=0.5701`.
+- **Weighted RRF without reranking (`w_dense=0.5, w_bm25=1.5`):** dev `MRR@10=0.4398` (vs `0.3761` equal-weight), `p50=57.8 ms`.
+- **Held-out `test` (`hybrid_rr_k20`):** `Recall@1=0.2978`, `Recall@3=0.5506`, `Recall@5=0.6124`, `Hit@5=0.6404`, `Recall@10=0.7247`, `Hit@10=0.7865`, `MRR@10=0.4633`, `nDCG@10=0.5144`, `p50=631.5 ms`, `p95=765.7 ms`.
+- **End-to-end LLM generation evaluation:** Skipped in this run because Ollama server was offline (`http://127.0.0.1:11434`). Run `python -m app.evaluation.run_evaluation --dataset data/benchmark/benchmark_v2.json --split test --with-llm` after starting `ollama serve`.
+
+Charts and full artifacts are saved in `data/benchmark/results/` (`v1`) and `data/benchmark/results_v2/` (`v2`, including `pr_curve.png`, `calibration_curve.png`, `confusion_matrix.png`, `threshold_table.csv`, `evidence_calibration.json`, and `retrieval_optimization.json`).
 
 ---
 

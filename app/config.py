@@ -19,6 +19,8 @@ RetrievalMode = Literal[
 
 DeviceOption = Literal["auto", "cpu", "cuda"]
 
+StorageScope = Literal["user", "benchmark"]
+
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables and `.env`."""
@@ -32,16 +34,22 @@ class Settings(BaseSettings):
 
     # Application & Domain
     app_name: str = "Domain-Specific Hybrid RAG Platform"
-    app_version: str = "2.0.0"
-    domain_name: str = "Python programming and Git version control documentation"
+    app_version: str = "2.1.0"
+    domain_name: str = "domain-specific technical documentation"
     log_level: str = "INFO"
 
-    # Paths
-    data_dir: Path = Path("data/raw_pdfs")
-    chroma_persist_dir: Path = Path("chroma_store")
-    chroma_collection_name: str = "langchain"
-    bm25_index_path: Path = Path("data/bm25_index.json")
+    # Isolated Production (User) Storage Paths
+    user_uploads_dir: Path = Path("data/uploads")
+    user_chroma_dir: Path = Path("storage/user_chroma")
+    user_chroma_collection: str = "user_documents"
+    user_bm25_index_path: Path = Path("storage/user_bm25/bm25_index.json")
+
+    # Isolated Evaluation (Benchmark) Storage Paths
     benchmark_dir: Path = Path("data/benchmark")
+    benchmark_corpus_dir: Path = Path("data/benchmark/corpus")
+    benchmark_chroma_dir: Path = Path("storage/benchmark_chroma")
+    benchmark_chroma_collection: str = "benchmark_documents"
+    benchmark_bm25_index_path: Path = Path("storage/benchmark_bm25/bm25_index.json")
 
     # Ingestion & Chunking
     chunk_size: int = Field(default=600, ge=100, le=4000)
@@ -112,6 +120,22 @@ class Settings(BaseSettings):
             "http://localhost:7860",
         ]
     )
+
+    def resolve_storage_paths(self, scope: StorageScope = "user") -> dict[str, Path | str]:
+        """Return isolated directory/index paths for either 'user' or 'benchmark' scope."""
+        if scope == "benchmark":
+            return {
+                "data_dir": self.benchmark_corpus_dir,
+                "chroma_dir": self.benchmark_chroma_dir,
+                "collection_name": self.benchmark_chroma_collection,
+                "bm25_path": self.benchmark_bm25_index_path,
+            }
+        return {
+            "data_dir": self.user_uploads_dir,
+            "chroma_dir": self.user_chroma_dir,
+            "collection_name": self.user_chroma_collection,
+            "bm25_path": self.user_bm25_index_path,
+        }
 
     def resolve_device(self) -> str:
         """Resolve execution device cleanly with optional CUDA fallback."""

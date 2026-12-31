@@ -1,4 +1,4 @@
-"""Reciprocal Rank Fusion (RRF) for combining dense and sparse retrieval rankings."""
+"""Reciprocal Rank Fusion (RRF) with optional weighting for dense and sparse rankings."""
 
 from __future__ import annotations
 
@@ -10,11 +10,13 @@ def reciprocal_rank_fusion(
     sparse_results: list[RetrievedChunk],
     rrf_k: int = 60,
     top_n: int = 15,
+    w_dense: float = 1.0,
+    w_bm25: float = 1.0,
 ) -> list[RetrievedChunk]:
-    """Fuse dense and sparse rankings using RRF.
+    """Fuse dense and sparse rankings using Weighted Reciprocal Rank Fusion.
 
     Formula:
-        RRF(d) = sum_{r in {dense, sparse}} 1 / (rrf_k + rank_r(d))
+        RRF(d) = w_dense / (rrf_k + rank_dense(d)) + w_bm25 / (rrf_k + rank_bm25(d))
 
     Deduplicates candidates by stable `chunk_id` while preserving each
     candidate's original dense/sparse scores and 1-based ranks.
@@ -29,7 +31,7 @@ def reciprocal_rank_fusion(
     for default_rank, candidate in enumerate(dense_results, start=1):
         rank = candidate.dense_rank if candidate.dense_rank is not None else default_rank
         cid = candidate.chunk_id
-        scores[cid] = scores.get(cid, 0.0) + 1.0 / (k + rank)
+        scores[cid] = scores.get(cid, 0.0) + (w_dense / (k + rank))
         if cid not in fused:
             fused[cid] = RetrievedChunk(
                 chunk_id=candidate.chunk_id,
@@ -54,7 +56,7 @@ def reciprocal_rank_fusion(
     for default_rank, candidate in enumerate(sparse_results, start=1):
         rank = candidate.bm25_rank if candidate.bm25_rank is not None else default_rank
         cid = candidate.chunk_id
-        scores[cid] = scores.get(cid, 0.0) + 1.0 / (k + rank)
+        scores[cid] = scores.get(cid, 0.0) + (w_bm25 / (k + rank))
         if cid not in fused:
             fused[cid] = RetrievedChunk(
                 chunk_id=candidate.chunk_id,

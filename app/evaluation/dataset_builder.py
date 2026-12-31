@@ -147,7 +147,7 @@ def build_benchmark(
     """Generate a traceable 200-question benchmark JSON from actual ChromaDB chunks."""
     settings = get_settings()
     rng = random.Random(seed)
-    store = VectorStoreManager()
+    store = VectorStoreManager.for_benchmark()
     chunks = store.get_all_chunks()
 
     target = Path(output_path or (settings.benchmark_dir / "benchmark_v1.json"))

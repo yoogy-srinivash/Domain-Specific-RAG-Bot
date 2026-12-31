@@ -41,7 +41,7 @@ class Evaluator:
         generator: Optional[AnswerGenerator] = None,
     ):
         self.settings = get_settings()
-        self.retriever = retriever or RetrievalPipeline()
+        self.retriever = retriever or RetrievalPipeline.for_benchmark()
         self.evidence_assessor = evidence_assessor or EvidenceAssessor()
         self._generator = generator
 

@@ -1,0 +1,361 @@
+{
+  "dataset": "benchmark_v2.json",
+  "dev_n": 62,
+  "test_n": 138,
+  "feature_extraction_seconds": 101.98,
+  "feature_names": [
+    "top_reranker_logit",
+    "mean_top3_reranker_logit",
+    "top_dense_sim",
+    "mean_top3_dense_sim",
+    "top_bm25_score",
+    "retriever_agreement",
+    "evidence_coverage",
+    "score_margin",
+    "top_rrf_score"
+  ],
+  "feature_distributions_dev": {
+    "top_reranker_logit": {
+      "answerable_mean": -0.6083,
+      "answerable_std": 3.5264,
+      "unanswerable_mean": -9.0452,
+      "unanswerable_std": 3.1287
+    },
+    "mean_top3_reranker_logit": {
+      "answerable_mean": -2.5682,
+      "answerable_std": 2.9868,
+      "unanswerable_mean": -9.3935,
+      "unanswerable_std": 2.9165
+    },
+    "top_dense_sim": {
+      "answerable_mean": 0.4826,
+      "answerable_std": 0.1157,
+      "unanswerable_mean": 0.2713,
+      "unanswerable_std": 0.1325
+    },
+    "mean_top3_dense_sim": {
+      "answerable_mean": 0.4355,
+      "answerable_std": 0.1087,
+      "unanswerable_mean": 0.2527,
+      "unanswerable_std": 0.1242
+    },
+    "top_bm25_score": {
+      "answerable_mean": 17.7782,
+      "answerable_std": 7.2272,
+      "unanswerable_mean": 6.7475,
+      "unanswerable_std": 2.9477
+    },
+    "retriever_agreement": {
+      "answerable_mean": 0.722,
+      "answerable_std": 0.229,
+      "unanswerable_mean": 0.3714,
+      "unanswerable_std": 0.2639
+    },
+    "evidence_coverage": {
+      "answerable_mean": 0.4724,
+      "answerable_std": 0.1848,
+      "unanswerable_mean": 0.2094,
+      "unanswerable_std": 0.2023
+    },
+    "score_margin": {
+      "answerable_mean": 2.3369,
+      "answerable_std": 1.7736,
+      "unanswerable_mean": 0.3811,
+      "unanswerable_std": 0.5447
+    },
+    "top_rrf_score": {
+      "answerable_mean": 0.0314,
+      "answerable_std": 0.0015,
+      "unanswerable_mean": 0.0285,
+      "unanswerable_std": 0.0043
+    }
+  },
+  "false_refusal_analysis_dev": {
+    "counts": {
+      "excessive_evidence_threshold": 1,
+      "reranker_logit_too_strict": 6,
+      "retrieval_or_reranking_miss": 6
+    },
+    "samples": [
+      {
+        "question_id": "V2-007",
+        "question_type": "direct_factual",
+        "cause": "excessive_evidence_threshold",
+        "top_reranker_logit": -2.68,
+        "heuristic_score": 0.307,
+        "hit_at_5": true
+      },
+      {
+        "question_id": "V2-031",
+        "question_type": "direct_factual",
+        "cause": "reranker_logit_too_strict",
+        "top_reranker_logit": -5.872,
+        "heuristic_score": 0.23,
+        "hit_at_5": true
+      },
+      {
+        "question_id": "V2-032",
+        "question_type": "semantic_paraphrase",
+        "cause": "retrieval_or_reranking_miss",
+        "top_reranker_logit": -5.531,
+        "heuristic_score": 0.189,
+        "hit_at_5": false
+      },
+      {
+        "question_id": "V2-053",
+        "question_type": "direct_factual",
+        "cause": "reranker_logit_too_strict",
+        "top_reranker_logit": -5.003,
+        "heuristic_score": 0.278,
+        "hit_at_5": true
+      },
+      {
+        "question_id": "V2-054",
+        "question_type": "semantic_paraphrase",
+        "cause": "retrieval_or_reranking_miss",
+        "top_reranker_logit": -3.756,
+        "heuristic_score": 0.196,
+        "hit_at_5": false
+      },
+      {
+        "question_id": "V2-098",
+        "question_type": "multi_document",
+        "cause": "retrieval_or_reranking_miss",
+        "top_reranker_logit": -3.793,
+        "heuristic_score": 0.312,
+        "hit_at_5": false
+      },
+      {
+        "question_id": "V2-104",
+        "question_type": "multi_document",
+        "cause": "retrieval_or_reranking_miss",
+        "top_reranker_logit": -4.712,
+        "heuristic_score": 0.25,
+        "hit_at_5": false
+      },
+      {
+        "question_id": "V2-107",
+        "question_type": "exact_keyword",
+        "cause": "reranker_logit_too_strict",
+        "top_reranker_logit": -3.729,
+        "heuristic_score": 0.249,
+        "hit_at_5": true
+      },
+      {
+        "question_id": "V2-112",
+        "question_type": "exact_keyword",
+        "cause": "retrieval_or_reranking_miss",
+        "top_reranker_logit": -2.989,
+        "heuristic_score": 0.34,
+        "hit_at_5": false
+      },
+      {
+        "question_id": "V2-113",
+        "question_type": "exact_keyword",
+        "cause": "reranker_logit_too_strict",
+        "top_reranker_logit": -5.502,
+        "heuristic_score": 0.187,
+        "hit_at_5": true
+      },
+      {
+        "question_id": "V2-120",
+        "question_type": "exact_keyword",
+        "cause": "reranker_logit_too_strict",
+        "top_reranker_logit": -7.341,
+        "heuristic_score": 0.305,
+        "hit_at_5": true
+      },
+      {
+        "question_id": "V2-121",
+        "question_type": "exact_keyword",
+        "cause": "reranker_logit_too_strict",
+        "top_reranker_logit": -9.329,
+        "heuristic_score": 0.138,
+        "hit_at_5": true
+      },
+      {
+        "question_id": "V2-128",
+        "question_type": "exact_keyword",
+        "cause": "retrieval_or_reranking_miss",
+        "top_reranker_logit": -3.032,
+        "heuristic_score": 0.322,
+        "hit_at_5": false
+      }
+    ]
+  },
+  "dev_cv_results": {
+    "heuristic_default_gate": {
+      "threshold": 0.35,
+      "correct_refusal_rate": 0.9048,
+      "false_refusal_rate": 0.3171,
+      "answerability_precision": 0.9333,
+      "answerability_recall": 0.6829,
+      "answerability_f1": 0.7887,
+      "tp": 28,
+      "fp": 2,
+      "tn": 19,
+      "fn": 13,
+      "confusion_matrix_tn_fp_fn_tp": [
+        [
+          19,
+          2
+        ],
+        [
+          13,
+          28
+        ]
+      ]
+    },
+    "heuristic_dev_tuned": {
+      "threshold": 0.186,
+      "correct_refusal_rate": 0.7143,
+      "false_refusal_rate": 0.0244,
+      "answerability_precision": 0.8696,
+      "answerability_recall": 0.9756,
+      "answerability_f1": 0.9195
+    },
+    "cross_encoder_logit_dev_tuned": {
+      "threshold": -7.3666,
+      "correct_refusal_rate": 0.8571,
+      "false_refusal_rate": 0.0244,
+      "answerability_precision": 0.9302,
+      "answerability_recall": 0.9756,
+      "answerability_f1": 0.9524
+    },
+    "logistic_regression_oof": {
+      "threshold": 0.5199,
+      "correct_refusal_rate": 0.9048,
+      "false_refusal_rate": 0.122,
+      "answerability_precision": 0.9474,
+      "answerability_recall": 0.878,
+      "answerability_f1": 0.9114,
+      "brier_score": 0.0913
+    },
+    "calibrated_lr_oof": {
+      "threshold": 0.5645,
+      "correct_refusal_rate": 0.9048,
+      "false_refusal_rate": 0.122,
+      "answerability_precision": 0.9474,
+      "answerability_recall": 0.878,
+      "answerability_f1": 0.9114,
+      "brier_score": 0.1048
+    }
+  },
+  "held_out_test_results": {
+    "heuristic_default_0_35": {
+      "threshold": 0.35,
+      "correct_refusal_rate": 0.9184,
+      "false_refusal_rate": 0.3708,
+      "answerability_precision": 0.9333,
+      "answerability_recall": 0.6292,
+      "answerability_f1": 0.7517,
+      "tp": 56,
+      "fp": 4,
+      "tn": 45,
+      "fn": 33,
+      "confusion_matrix_tn_fp_fn_tp": [
+        [
+          45,
+          4
+        ],
+        [
+          33,
+          56
+        ]
+      ]
+    },
+    "heuristic_dev_tuned": {
+      "threshold": 0.186,
+      "correct_refusal_rate": 0.5714,
+      "false_refusal_rate": 0.0787,
+      "answerability_precision": 0.7961,
+      "answerability_recall": 0.9213,
+      "answerability_f1": 0.8542,
+      "tp": 82,
+      "fp": 21,
+      "tn": 28,
+      "fn": 7,
+      "confusion_matrix_tn_fp_fn_tp": [
+        [
+          28,
+          21
+        ],
+        [
+          7,
+          82
+        ]
+      ]
+    },
+    "cross_encoder_logit_dev_tuned": {
+      "threshold": -7.3666,
+      "correct_refusal_rate": 0.6122,
+      "false_refusal_rate": 0.0562,
+      "answerability_precision": 0.8155,
+      "answerability_recall": 0.9438,
+      "answerability_f1": 0.875,
+      "tp": 84,
+      "fp": 19,
+      "tn": 30,
+      "fn": 5,
+      "confusion_matrix_tn_fp_fn_tp": [
+        [
+          30,
+          19
+        ],
+        [
+          5,
+          84
+        ]
+      ]
+    },
+    "logistic_regression_dev_tuned": {
+      "threshold": 0.5199,
+      "correct_refusal_rate": 0.7347,
+      "false_refusal_rate": 0.0899,
+      "answerability_precision": 0.8617,
+      "answerability_recall": 0.9101,
+      "answerability_f1": 0.8852,
+      "tp": 81,
+      "fp": 13,
+      "tn": 36,
+      "fn": 8,
+      "confusion_matrix_tn_fp_fn_tp": [
+        [
+          36,
+          13
+        ],
+        [
+          8,
+          81
+        ]
+      ],
+      "brier_score": 0.1233,
+      "average_precision": 0.9358
+    },
+    "calibrated_lr_dev_tuned": {
+      "threshold": 0.5645,
+      "correct_refusal_rate": 0.7347,
+      "false_refusal_rate": 0.1461,
+      "answerability_precision": 0.8539,
+      "answerability_recall": 0.8539,
+      "answerability_f1": 0.8539,
+      "tp": 76,
+      "fp": 13,
+      "tn": 36,
+      "fn": 13,
+      "confusion_matrix_tn_fp_fn_tp": [
+        [
+          36,
+          13
+        ],
+        [
+          13,
+          76
+        ]
+      ],
+      "brier_score": 0.127,
+      "average_precision": 0.9342
+    }
+  },
+  "note": "All thresholds and models were fit strictly on dev using GroupKFold CV. Test results reflect a single evaluation pass on the isolated test split."
+}

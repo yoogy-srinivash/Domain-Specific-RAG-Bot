@@ -34,11 +34,24 @@ class RAGService:
         ollama_client: Optional[OllamaClient] = None,
     ):
         self.settings = get_settings()
-        self.vector_store = vector_store or VectorStoreManager()
-        self.bm25 = BM25Retriever(index_path=self.settings.bm25_index_path)
-        self.retrieval = retrieval_pipeline or RetrievalPipeline(
-            vector_store=self.vector_store,
-            bm25_retriever=self.bm25,
+        user_paths = self.settings.resolve_storage_paths("user")
+        self.vector_store = (
+            vector_store
+            if vector_store is not None
+            else VectorStoreManager(
+                persist_directory=user_paths["chroma_dir"],
+                collection_name=str(user_paths["collection_name"]),
+            )
+        )
+        self.bm25 = BM25Retriever(index_path=user_paths["bm25_path"])
+        self.retrieval = (
+            retrieval_pipeline
+            if retrieval_pipeline is not None
+            else RetrievalPipeline(
+                vector_store=self.vector_store,
+                bm25_retriever=self.bm25,
+                auto_sync_bm25=False,
+            )
         )
         self.ollama = ollama_client or OllamaClient()
         self.query_logger = query_logger or QueryLogger()
@@ -50,6 +63,8 @@ class RAGService:
         self.ingestion = ingestion_pipeline or IngestionPipeline(
             vector_store=self.vector_store,
             bm25_retriever=self.bm25,
+            data_dir=user_paths["data_dir"],
+            scope="user",
         )
         self.query_processor = QueryProcessor(
             llm=self.ollama,
