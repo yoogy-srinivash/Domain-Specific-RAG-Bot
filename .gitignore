@@ -11,6 +11,8 @@ venv/
 .venv/
 
 chroma_store/
+data/bm25_index.json
+data/rag_logs.sqlite3
 
 logs/
 *.log
@@ -22,8 +24,13 @@ logs/
 Thumbs.db
 
 .gradio/
+.pytest_cache/
+.ruff_cache/
 
 .cache/
 .huggingface/
 
 raw_pdfs/
+
+frontend/node_modules/
+frontend/dist/

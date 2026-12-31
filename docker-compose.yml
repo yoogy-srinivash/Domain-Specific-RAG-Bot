@@ -1,0 +1,32 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: hybrid-rag-backend
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - CHROMA_PERSIST_DIR=/app/chroma_store
+      - BM25_INDEX_PATH=/app/data/bm25_index.json
+      - DATABASE_URL=sqlite:////app/data/rag_logs.sqlite3
+    volumes:
+      - chroma_data:/app/chroma_store
+      - app_data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: hybrid-rag-frontend
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  chroma_data:
+  app_data:

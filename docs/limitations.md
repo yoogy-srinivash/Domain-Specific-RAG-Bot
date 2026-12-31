@@ -1,0 +1,8 @@
+# Known Limitations
+
+1. **Synthetic Candidate Benchmark**: The 200-question benchmark is generated automatically from real indexed passages so every answerable question has traceable `gold_evidence` and chunk IDs. However, until a human reviews and approves items (`review_status: "manually_verified"`), results should be interpreted as automated retrieval/refusal diagnostics rather than human-graded QA benchmarks.
+2. **Heuristic Evidence Gate**: By default, the pre-generation evidence gate uses a transparent weighted heuristic combining cross-encoder logits, dense similarity, retriever agreement, score spread, and stopword-filtered coverage. It is **not** a calibrated probability.
+3. **Deterministic Default Verification**: Claim-level citation verification runs deterministic citation-ID validation and lexical precision checks by default to stay fast on CPU. The optional local NLI model (`cross-encoder/nli-deberta-v3-xsmall`) can be enabled via `ENABLE_NLI_VERIFIER=true`, though NLI entailment still does not guarantee absolute factual correctness.
+4. **CPU Inference Latency**: On CPU-only hardware, cross-encoder reranking over 15 candidates and local Ollama generation (`phi3:mini`) introduce noticeable latency compared to GPU inference.
+5. **Legacy Chroma Metadata Compatibility**: Existing documents indexed before v2 lack `content_hash` and `section_heading` fields until reindexed with `python -m app.ingestion.pipeline --reindex`.
+6. **Single-Process BM25 Index**: The `rank-bm25` index is stored as a JSON file suitable for small-to-medium local corpora (thousands of chunks), not multi-million-document distributed search.
