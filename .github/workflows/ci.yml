@@ -21,7 +21,7 @@ jobs:
       - name: Lint with Ruff
         run: ruff check app tests
       - name: Run unit tests (mocked CI suite)
-        run: pytest -m "not integration"
+        run: python -m pytest -m "not integration"
 
   frontend-build:
     runs-on: ubuntu-latest
