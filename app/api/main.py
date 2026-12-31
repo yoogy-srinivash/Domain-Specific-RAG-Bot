@@ -124,12 +124,38 @@ def create_app(service_override: Optional[RAGService] = None) -> FastAPI:
 
         dest_dir = Path(settings.user_uploads_dir)
         dest_dir.mkdir(parents=True, exist_ok=True)
-        dest_path = dest_dir / safe_name
-        dest_path.write_bytes(content)
 
+        # Compute content hash before writing to prevent silent overwrites (AUD-01)
+        from app.ingestion.loader import compute_sha256
+
+        file_hash = compute_sha256(content)
+        if svc.vector_store.has_content_hash(file_hash):
+            return UploadResponse(
+                status="skipped",
+                source=safe_name,
+                chunks_indexed=0,
+                reason="duplicate",
+            )
+
+        # Disambiguate colliding filename when content differs so existing files are preserved
+        dest_path = dest_dir / safe_name
+        if dest_path.exists():
+            stem = Path(safe_name).stem
+            ext_part = Path(safe_name).suffix
+            safe_name = f"{stem}_{file_hash[:8]}{ext_part}"
+            dest_path = dest_dir / safe_name
+
+        # Write atomically to a temp file and clean up on ingestion failure
+        tmp_path = dest_dir / f".tmp_{uuid.uuid4().hex}_{safe_name}"
         try:
+            tmp_path.write_bytes(content)
+            tmp_path.replace(dest_path)
             res = await anyio.to_thread.run_sync(svc.ingestion.ingest_file, dest_path)
         except Exception as exc:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            if dest_path.exists():
+                dest_path.unlink(missing_ok=True)
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         return UploadResponse(**res)
@@ -173,7 +199,13 @@ def create_app(service_override: Optional[RAGService] = None) -> FastAPI:
     async def history(request: Request, limit: int = 50):
         svc = get_service(request)
         rows = await anyio.to_thread.run_sync(svc.query_logger.get_history, limit)
-        return {"items": rows, "count": len(rows)}
+        err = getattr(svc.query_logger, "last_error", None)
+        return {
+            "items": rows,
+            "count": len(rows),
+            "db_status": "error" if err else "ok",
+            "db_error": err,
+        }
 
     @app.get("/api/v1/metrics")
     async def metrics(request: Request):

@@ -131,16 +131,17 @@ class VectorStoreManager:
         return total
 
     def delete_document(self, identifier: str) -> int:
-        """Delete all chunks matching a document_id or source filename."""
-        all_items = self.collection.get(include=["metadatas"])
-        ids_to_delete: list[str] = []
-        for cid, meta in zip(all_items.get("ids", []), all_items.get("metadatas", [])):
-            meta = meta or {}
-            if meta.get("document_id") == identifier or meta.get("source") == identifier:
-                ids_to_delete.append(cid)
+        """Delete all chunks matching a document_id or source filename using Chroma where-filters."""
+        ids_to_delete: set[str] = set()
+        for field in ("document_id", "source"):
+            try:
+                res = self.collection.get(where={field: identifier}, include=[])
+                ids_to_delete.update(res.get("ids") or [])
+            except Exception:
+                continue
 
         if ids_to_delete:
-            self.collection.delete(ids=ids_to_delete)
+            self.collection.delete(ids=sorted(ids_to_delete))
             logger.info("Deleted %d chunks matching '%s'", len(ids_to_delete), identifier)
         return len(ids_to_delete)
 

@@ -60,6 +60,7 @@ export interface StreamQueryParams {
   rrf_k: number;
   enable_evidence_gate: boolean;
   enable_verification: boolean;
+  signal?: AbortSignal;
   onToken: (token: string) => void;
   onDone: (payload: any) => void;
 }
@@ -68,6 +69,7 @@ export async function streamQuery(params: StreamQueryParams): Promise<void> {
   const res = await fetch(`${BASE}/query/stream`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: params.signal,
     body: JSON.stringify({
       question: params.question,
       retrieval_mode: params.retrieval_mode,

@@ -75,8 +75,10 @@ class Settings(BaseSettings):
     final_top_k: int = Field(default=5, ge=1, le=20)
     enable_query_rewriting: bool = False
 
-    # Evidence gate & Refusal thresholds (heuristic defaults, tune on dev split only)
+    # Evidence gate & Refusal thresholds (calibrated LR artifact trained on dev split when present)
     enable_evidence_gate: bool = True
+    enable_calibrated_evidence_gate: bool = True
+    evidence_classifier_path: Path = Path("data/benchmark/results_v2/evidence_lr_model.joblib")
     evidence_min_score: float = Field(default=0.35, ge=0.0, le=1.0)
     evidence_min_reranker_logit: float = -3.0
     evidence_min_dense_similarity: float = Field(default=0.25, ge=0.0, le=1.0)
@@ -90,14 +92,16 @@ class Settings(BaseSettings):
     max_regeneration_attempts: int = Field(default=1, ge=0, le=2)
     nli_entailment_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
 
-    # Local LLM (Ollama)
+    # Local LLM (Ollama) — tuned for responsive CPU inference by default
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "phi3:mini"
     ollama_temperature: float = Field(default=0.1, ge=0.0, le=2.0)
     ollama_timeout_seconds: float = Field(default=90.0, ge=5.0, le=600.0)
     ollama_max_retries: int = Field(default=2, ge=0, le=5)
-    ollama_num_ctx: int = Field(default=4096, ge=512, le=32768)
-    context_token_budget: int = Field(default=2000, ge=256, le=16000)
+    ollama_num_ctx: int = Field(default=2048, ge=512, le=32768)
+    ollama_num_predict: int = Field(default=220, ge=64, le=2048)
+    ollama_keep_alive: str = "30m"
+    context_token_budget: int = Field(default=900, ge=256, le=16000)
 
     # Database logging (SQLite by default; MySQL supported via DATABASE_URL or MYSQL_* vars)
     database_url: str | None = None

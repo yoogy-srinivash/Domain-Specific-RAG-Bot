@@ -29,6 +29,8 @@ class OllamaClient:
         timeout_seconds: Optional[float] = None,
         max_retries: Optional[int] = None,
         num_ctx: Optional[int] = None,
+        num_predict: Optional[int] = None,
+        keep_alive: Optional[str] = None,
     ):
         settings = get_settings()
         self.model = model or settings.ollama_model
@@ -37,6 +39,8 @@ class OllamaClient:
         self.timeout_seconds = timeout_seconds if timeout_seconds is not None else settings.ollama_timeout_seconds
         self.max_retries = max_retries if max_retries is not None else settings.ollama_max_retries
         self.num_ctx = num_ctx if num_ctx is not None else settings.ollama_num_ctx
+        self.num_predict = num_predict if num_predict is not None else settings.ollama_num_predict
+        self.keep_alive = keep_alive or settings.ollama_keep_alive
 
     def list_models(self) -> list[str]:
         """Return locally installed Ollama model names, or empty list if unreachable."""
@@ -71,9 +75,11 @@ class OllamaClient:
             "model": target_model,
             "prompt": prompt,
             "stream": False,
+            "keep_alive": self.keep_alive,
             "options": {
                 "temperature": temp,
                 "num_ctx": self.num_ctx,
+                "num_predict": self.num_predict,
             },
         }
 
@@ -121,9 +127,11 @@ class OllamaClient:
             "model": target_model,
             "prompt": prompt,
             "stream": True,
+            "keep_alive": self.keep_alive,
             "options": {
                 "temperature": temp,
                 "num_ctx": self.num_ctx,
+                "num_predict": self.num_predict,
             },
         }
         try:

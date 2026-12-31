@@ -102,12 +102,14 @@ class EvidenceAssessment:
     refusal_reason: RefusalReason
     features: dict[str, float] = field(default_factory=dict)
     explanation: str = ""
+    scoring_method: str = "heuristic"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "sufficient": self.sufficient,
             "evidence_score": round(self.evidence_score, 4),
             "is_calibrated_probability": self.is_calibrated_probability,
+            "scoring_method": self.scoring_method,
             "level": self.level,
             "refusal_reason": self.refusal_reason,
             "features": {k: round(v, 4) for k, v in self.features.items()},

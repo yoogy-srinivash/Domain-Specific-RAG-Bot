@@ -66,13 +66,13 @@ def _detect_heading_from_text(text: str) -> str:
 
 def _load_pdf_pymupdf(file_path: Path, file_hash: str, timestamp: str) -> list[ExtractedPage]:
     """Extract PDF pages with PyMuPDF, preserving headings when font info is available."""
-    import fitz  # PyMuPDF
+    import pymupdf
 
     source = file_path.name
     doc_id = make_document_id(source, file_hash)
     pages: list[ExtractedPage] = []
 
-    with fitz.open(str(file_path)) as pdf:
+    with pymupdf.open(str(file_path)) as pdf:
         total_pages = len(pdf)
         if total_pages == 0:
             logger.warning("PDF has 0 pages: %s", source)

@@ -66,6 +66,14 @@ def test_citation_parsing_and_claim_extraction():
     assert len(claims) == 2
     assert parse_citation_indices(text) == [1, 2]
 
+    # Verify verbose LLM citation formats are parsed and normalized cleanly
+    from app.verification.verifier import normalize_inline_citations
+
+    verbose = "Software project management optimizes resources ([Source 5], page=17). It tracks milestones ([Source 1][1])."
+    assert parse_citation_indices(verbose) == [1, 5]
+    cleaned = normalize_inline_citations(verbose)
+    assert cleaned == "Software project management optimizes resources [5]. It tracks milestones [1]."
+
 
 def test_verifier_detects_invalid_and_unsupported_citations():
     verifier = CitationVerifier(enable_nli=False)

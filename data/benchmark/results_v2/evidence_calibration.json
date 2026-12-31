@@ -2,7 +2,7 @@
   "dataset": "benchmark_v2.json",
   "dev_n": 62,
   "test_n": 138,
-  "feature_extraction_seconds": 101.98,
+  "feature_extraction_seconds": 112.0,
   "feature_names": [
     "top_reranker_logit",
     "mean_top3_reranker_logit",
@@ -14,6 +14,15 @@
     "score_margin",
     "top_rrf_score"
   ],
+  "selected_model": "logistic_regression",
+  "selected_scoring_method": "logistic_regression_v2",
+  "selected_threshold": 0.5199,
+  "selection_criteria": [
+    "1. Highest dev 5-fold GroupKFold OOF answerability F1",
+    "2. Lowest dev 5-fold GroupKFold OOF Brier score",
+    "3. Simpler model (ordinary LR over nested Platt-scaled LR) on tie"
+  ],
+  "selection_rationale": "Selected 'logistic_regression' strictly on dev 5-fold GroupKFold OOF CV using predefined criteria (max F1, tie-break min Brier, then simplicity). logistic_regression: F1=0.9114, Brier=0.0913; calibrated_lr: F1=0.9114, Brier=0.1048. Held-out test results were NOT used for model selection.",
   "feature_distributions_dev": {
     "top_reranker_logit": {
       "answerable_mean": -0.6083,
@@ -72,25 +81,16 @@
   },
   "false_refusal_analysis_dev": {
     "counts": {
-      "excessive_evidence_threshold": 1,
-      "reranker_logit_too_strict": 6,
-      "retrieval_or_reranking_miss": 6
+      "reranker_logit_too_strict": 2,
+      "retrieval_or_reranking_miss": 1
     },
     "samples": [
-      {
-        "question_id": "V2-007",
-        "question_type": "direct_factual",
-        "cause": "excessive_evidence_threshold",
-        "top_reranker_logit": -2.68,
-        "heuristic_score": 0.307,
-        "hit_at_5": true
-      },
       {
         "question_id": "V2-031",
         "question_type": "direct_factual",
         "cause": "reranker_logit_too_strict",
         "top_reranker_logit": -5.872,
-        "heuristic_score": 0.23,
+        "heuristic_score": 0.411,
         "hit_at_5": true
       },
       {
@@ -98,121 +98,49 @@
         "question_type": "semantic_paraphrase",
         "cause": "retrieval_or_reranking_miss",
         "top_reranker_logit": -5.531,
-        "heuristic_score": 0.189,
+        "heuristic_score": 0.55,
         "hit_at_5": false
-      },
-      {
-        "question_id": "V2-053",
-        "question_type": "direct_factual",
-        "cause": "reranker_logit_too_strict",
-        "top_reranker_logit": -5.003,
-        "heuristic_score": 0.278,
-        "hit_at_5": true
-      },
-      {
-        "question_id": "V2-054",
-        "question_type": "semantic_paraphrase",
-        "cause": "retrieval_or_reranking_miss",
-        "top_reranker_logit": -3.756,
-        "heuristic_score": 0.196,
-        "hit_at_5": false
-      },
-      {
-        "question_id": "V2-098",
-        "question_type": "multi_document",
-        "cause": "retrieval_or_reranking_miss",
-        "top_reranker_logit": -3.793,
-        "heuristic_score": 0.312,
-        "hit_at_5": false
-      },
-      {
-        "question_id": "V2-104",
-        "question_type": "multi_document",
-        "cause": "retrieval_or_reranking_miss",
-        "top_reranker_logit": -4.712,
-        "heuristic_score": 0.25,
-        "hit_at_5": false
-      },
-      {
-        "question_id": "V2-107",
-        "question_type": "exact_keyword",
-        "cause": "reranker_logit_too_strict",
-        "top_reranker_logit": -3.729,
-        "heuristic_score": 0.249,
-        "hit_at_5": true
-      },
-      {
-        "question_id": "V2-112",
-        "question_type": "exact_keyword",
-        "cause": "retrieval_or_reranking_miss",
-        "top_reranker_logit": -2.989,
-        "heuristic_score": 0.34,
-        "hit_at_5": false
-      },
-      {
-        "question_id": "V2-113",
-        "question_type": "exact_keyword",
-        "cause": "reranker_logit_too_strict",
-        "top_reranker_logit": -5.502,
-        "heuristic_score": 0.187,
-        "hit_at_5": true
-      },
-      {
-        "question_id": "V2-120",
-        "question_type": "exact_keyword",
-        "cause": "reranker_logit_too_strict",
-        "top_reranker_logit": -7.341,
-        "heuristic_score": 0.305,
-        "hit_at_5": true
       },
       {
         "question_id": "V2-121",
         "question_type": "exact_keyword",
         "cause": "reranker_logit_too_strict",
         "top_reranker_logit": -9.329,
-        "heuristic_score": 0.138,
+        "heuristic_score": 0.411,
         "hit_at_5": true
-      },
-      {
-        "question_id": "V2-128",
-        "question_type": "exact_keyword",
-        "cause": "retrieval_or_reranking_miss",
-        "top_reranker_logit": -3.032,
-        "heuristic_score": 0.322,
-        "hit_at_5": false
       }
     ]
   },
   "dev_cv_results": {
     "heuristic_default_gate": {
       "threshold": 0.35,
-      "correct_refusal_rate": 0.9048,
-      "false_refusal_rate": 0.3171,
-      "answerability_precision": 0.9333,
-      "answerability_recall": 0.6829,
-      "answerability_f1": 0.7887,
-      "tp": 28,
-      "fp": 2,
-      "tn": 19,
-      "fn": 13,
+      "correct_refusal_rate": 0.619,
+      "false_refusal_rate": 0.0,
+      "answerability_precision": 0.8367,
+      "answerability_recall": 1.0,
+      "answerability_f1": 0.9111,
+      "tp": 41,
+      "fp": 8,
+      "tn": 13,
+      "fn": 0,
       "confusion_matrix_tn_fp_fn_tp": [
         [
-          19,
-          2
+          13,
+          8
         ],
         [
-          13,
-          28
+          0,
+          41
         ]
       ]
     },
     "heuristic_dev_tuned": {
-      "threshold": 0.186,
-      "correct_refusal_rate": 0.7143,
-      "false_refusal_rate": 0.0244,
-      "answerability_precision": 0.8696,
-      "answerability_recall": 0.9756,
-      "answerability_f1": 0.9195
+      "threshold": 0.5142,
+      "correct_refusal_rate": 0.9048,
+      "false_refusal_rate": 0.0488,
+      "answerability_precision": 0.9512,
+      "answerability_recall": 0.9512,
+      "answerability_f1": 0.9512
     },
     "cross_encoder_logit_dev_tuned": {
       "threshold": -7.3666,
@@ -244,45 +172,45 @@
   "held_out_test_results": {
     "heuristic_default_0_35": {
       "threshold": 0.35,
-      "correct_refusal_rate": 0.9184,
-      "false_refusal_rate": 0.3708,
-      "answerability_precision": 0.9333,
-      "answerability_recall": 0.6292,
-      "answerability_f1": 0.7517,
-      "tp": 56,
-      "fp": 4,
-      "tn": 45,
-      "fn": 33,
+      "correct_refusal_rate": 0.551,
+      "false_refusal_rate": 0.0449,
+      "answerability_precision": 0.7944,
+      "answerability_recall": 0.9551,
+      "answerability_f1": 0.8673,
+      "tp": 85,
+      "fp": 22,
+      "tn": 27,
+      "fn": 4,
       "confusion_matrix_tn_fp_fn_tp": [
         [
-          45,
-          4
+          27,
+          22
         ],
         [
-          33,
-          56
+          4,
+          85
         ]
       ]
     },
     "heuristic_dev_tuned": {
-      "threshold": 0.186,
-      "correct_refusal_rate": 0.5714,
-      "false_refusal_rate": 0.0787,
-      "answerability_precision": 0.7961,
-      "answerability_recall": 0.9213,
-      "answerability_f1": 0.8542,
-      "tp": 82,
-      "fp": 21,
-      "tn": 28,
-      "fn": 7,
+      "threshold": 0.5142,
+      "correct_refusal_rate": 0.6939,
+      "false_refusal_rate": 0.0899,
+      "answerability_precision": 0.8438,
+      "answerability_recall": 0.9101,
+      "answerability_f1": 0.8757,
+      "tp": 81,
+      "fp": 15,
+      "tn": 34,
+      "fn": 8,
       "confusion_matrix_tn_fp_fn_tp": [
         [
-          28,
-          21
+          34,
+          15
         ],
         [
-          7,
-          82
+          8,
+          81
         ]
       ]
     },
@@ -357,5 +285,5 @@
       "average_precision": 0.9342
     }
   },
-  "note": "All thresholds and models were fit strictly on dev using GroupKFold CV. Test results reflect a single evaluation pass on the isolated test split."
+  "note": "All thresholds and models were fit strictly on dev using GroupKFold CV. Model selection among probabilistic classifiers used only dev OOF F1, Brier score, and simplicity. Test results reflect a single evaluation pass on the isolated test split."
 }

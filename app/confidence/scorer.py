@@ -34,6 +34,45 @@ def _squash_logit(logit: float) -> float:
     return 1.0 / (1.0 + math.exp(-clamped))
 
 
+CLASSIFIER_FEATURE_NAMES: tuple[str, ...] = (
+    "top_reranker_logit",
+    "mean_top3_reranker_logit",
+    "top_dense_sim",
+    "mean_top3_dense_sim",
+    "top_bm25_score",
+    "retriever_agreement",
+    "evidence_coverage",
+    "score_margin",
+    "top_rrf_score",
+)
+
+
+def extract_classifier_features(
+    assessor: "EvidenceAssessor",
+    query: str,
+    chunks: list[RetrievedChunk],
+) -> dict[str, float]:
+    """Shared feature extractor used identically by BOTH training and live inference."""
+    base = assessor.extract_features(query, chunks)
+    reranks = sorted([c.reranker_score for c in chunks if c.reranker_score is not None], reverse=True)
+    denses = sorted([c.dense_score for c in chunks if c.dense_score is not None], reverse=True)
+    bm25s = sorted([c.bm25_score for c in chunks if c.bm25_score is not None], reverse=True)
+    rrfs = sorted([c.rrf_score for c in chunks if c.rrf_score is not None], reverse=True)
+    top_rr = reranks[0] if reranks else -10.0
+    second_rr = reranks[1] if len(reranks) > 1 else top_rr
+    return {
+        "top_reranker_logit": float(top_rr),
+        "mean_top3_reranker_logit": float(sum(reranks[:3]) / len(reranks[:3])) if reranks else -10.0,
+        "top_dense_sim": float(denses[0]) if denses else 0.0,
+        "mean_top3_dense_sim": float(sum(denses[:3]) / len(denses[:3])) if denses else 0.0,
+        "top_bm25_score": float(bm25s[0]) if bm25s else 0.0,
+        "retriever_agreement": float(base["retriever_agreement"]),
+        "evidence_coverage": float(base["evidence_coverage"]),
+        "score_margin": float(top_rr - second_rr),
+        "top_rrf_score": float(rrfs[0]) if rrfs else 0.0,
+    }
+
+
 class EvidenceAssessor:
     """Assesses retrieval evidence strength before invoking the LLM.
 
@@ -54,6 +93,7 @@ class EvidenceAssessor:
         min_reranker_logit: Optional[float] = None,
         min_dense_similarity: Optional[float] = None,
         calibrator: object = None,
+        artifact_path: Optional[str] = None,
     ):
         settings = get_settings()
         self.min_score = min_score if min_score is not None else settings.evidence_min_score
@@ -68,6 +108,37 @@ class EvidenceAssessor:
             else settings.evidence_min_dense_similarity
         )
         self.calibrator = calibrator
+        self.scoring_method = "heuristic"
+        self.lr_threshold: float = 0.52
+        self.lr_feature_names: list[str] = []
+        self.lr_is_calibrated: bool = False
+        self.lr_supported_modes: set[str] = {"hybrid_rerank"}
+
+        if self.calibrator is None and settings.enable_calibrated_evidence_gate:
+            self._try_load_artifact(artifact_path or str(settings.evidence_classifier_path))
+
+    def _try_load_artifact(self, path_str: str) -> None:
+        from pathlib import Path
+
+        path = Path(path_str)
+        if not path.exists():
+            return
+        try:
+            import joblib
+
+            art = joblib.load(path)
+            if isinstance(art, dict) and "model" in art:
+                self.calibrator = art["model"]
+                self.lr_threshold = float(art.get("threshold", 0.52))
+                self.lr_feature_names = list(art.get("feature_names", []))
+                self.scoring_method = str(art.get("scoring_method", "logistic_regression_v2"))
+                self.lr_is_calibrated = bool(art.get("is_calibrated_probability", False))
+                modes = art.get("supported_modes") or ["hybrid_rerank"]
+                self.lr_supported_modes = set(modes)
+        except Exception:
+            self.calibrator = None
+            self.scoring_method = "heuristic"
+            self.lr_is_calibrated = False
 
     def extract_features(self, query: str, chunks: list[RetrievedChunk]) -> dict[str, float]:
         if not chunks:
@@ -133,6 +204,7 @@ class EvidenceAssessor:
         query: str,
         chunks: list[RetrievedChunk],
         total_indexed_chunks: Optional[int] = None,
+        retrieval_mode: Optional[str] = None,
     ) -> EvidenceAssessment:
         """Evaluate whether retrieved evidence is sufficient to answer the query."""
         if total_indexed_chunks is not None and total_indexed_chunks == 0:
@@ -189,18 +261,46 @@ class EvidenceAssessor:
         score = max(0.0, min(1.0, score))
         is_calibrated = False
 
-        # Optional lightweight calibrated classifier (when fitted on labeled dev data)
-        if self.calibrator is not None and hasattr(self.calibrator, "predict_proba"):
-            vector = [[
-                feats["top_reranker_logit"],
-                feats["top_dense_sim"],
-                feats["mean_dense_sim"],
-                feats["retriever_agreement"],
-                feats["score_spread"],
-                feats["evidence_coverage"],
-            ]]
+        # Only invoke trained LR classifier on supported retrieval modes (AUD-03)
+        mode_ok = retrieval_mode is None or retrieval_mode in self.lr_supported_modes
+        has_expected_signals = feats["has_reranker"] > 0 and feats["has_bm25"] > 0
+        if (
+            self.calibrator is not None
+            and hasattr(self.calibrator, "predict_proba")
+            and mode_ok
+            and (has_expected_signals or not self.lr_feature_names)
+        ):
+            rich = extract_classifier_features(self, query, chunks)
+            if self.lr_feature_names:
+                vector = [[rich.get(k, 0.0) for k in self.lr_feature_names]]
+            else:
+                vector = [[
+                    feats["top_reranker_logit"],
+                    feats["top_dense_sim"],
+                    feats["mean_dense_sim"],
+                    feats["retriever_agreement"],
+                    feats["score_spread"],
+                    feats["evidence_coverage"],
+                ]]
             score = float(self.calibrator.predict_proba(vector)[0][1])
-            is_calibrated = True
+            sufficient = score >= self.lr_threshold
+            refusal_reason: RefusalReason = "none" if sufficient else "insufficient_evidence"
+            explanation = (
+                f"Classifier evidence score ({score:.2f}) meets threshold ({self.lr_threshold:.2f})."
+                if sufficient
+                else f"Classifier evidence score ({score:.2f}) is below threshold ({self.lr_threshold:.2f})."
+            )
+            level = "High" if (sufficient and score >= 0.75) else ("Medium" if sufficient else "Low")
+            return EvidenceAssessment(
+                sufficient=sufficient,
+                evidence_score=score,
+                is_calibrated_probability=self.lr_is_calibrated,
+                level=level,
+                refusal_reason=refusal_reason,
+                features={**feats, **rich},
+                explanation=explanation,
+                scoring_method=self.scoring_method,
+            )
 
         # Determine sufficiency with explicit guardrails
         refusal_reason: RefusalReason = "none"

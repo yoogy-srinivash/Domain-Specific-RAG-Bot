@@ -11,8 +11,21 @@ from app.schemas import ClaimVerification, RetrievedChunk, VerificationReport, V
 
 logger = get_logger("verification.verifier")
 
-_CITATION_GROUP_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\[\"`])|\n+")
+# Matches [1], [1, 2], [Source 1], [Source 1, 2], [Source 5, page=17], [1, page 17]
+_CITATION_GROUP_RE = re.compile(
+    r"\[(?:sources?\s+)?(\d+(?:\s*,\s*\d+)*)(?:\s*,\s*pages?\s*[=:]?\s*\d+)?\]",
+    re.IGNORECASE,
+)
+# Matches verbose wrappers like ([Source 5], page=17), ([Source 1][1]), (Source 5, p. 17)
+_VERBOSE_CITE_WRAPPER_RE = re.compile(
+    r"\(\s*(?:\[?\s*sources?\s+(\d+)\s*\]?)(?:\s*\[\s*\1\s*\])?(?:\s*,\s*p(?:age)?s?\.?\s*[=:]?\s*\d+)?\s*\)",
+    re.IGNORECASE,
+)
+_SOURCE_BRACKET_RE = re.compile(
+    r"\[\s*sources?\s+(\d+(?:\s*,\s*\d+)*)(?:\s*,\s*p(?:age)?s?\.?\s*[=:]?\s*\d+)?\s*\]",
+    re.IGNORECASE,
+)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\[\"`*#])|\n+")
 _STOPWORDS = {
     "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
     "in", "on", "at", "to", "for", "of", "with", "by", "from", "as", "into",
@@ -22,11 +35,26 @@ _STOPWORDS = {
 }
 
 
+def normalize_inline_citations(text: str) -> str:
+    """Normalize verbose LLM citations like ([Source 5], page=17) or ([Source 1][1]) into clean [5] / [1]."""
+    if not text:
+        return ""
+    out = _VERBOSE_CITE_WRAPPER_RE.sub(lambda m: f"[{m.group(1)}]", text)
+    out = _SOURCE_BRACKET_RE.sub(
+        lambda m: "".join(f"[{n.strip()}]" for n in m.group(1).split(",") if n.strip().isdigit()),
+        out,
+    )
+    # Collapse duplicate adjacent identical citations like [1][1] -> [1]
+    out = re.sub(r"(\[\d+\])(?:\s*\1)+", r"\1", out)
+    # Clean extra space before punctuation left by stripping verbose citations
+    out = re.sub(r"\s+([.,;:])", r"\1", out)
+    return out.strip()
+
+
 def extract_claims(answer: str) -> list[str]:
     """Split an answer into non-trivial candidate factual claim statements."""
     if not answer or not answer.strip():
         return []
-    # Strip any trailing references block if accidentally present
     main_body = re.split(r"\n\s*(?:References|Sources)\s*:\s*\n", answer, maxsplit=1)[0]
     raw_parts = _SENTENCE_SPLIT_RE.split(main_body.strip())
     claims: list[str] = []
@@ -34,7 +62,9 @@ def extract_claims(answer: str) -> list[str]:
         cleaned = part.strip()
         if not cleaned:
             continue
-        # Skip pure markdown headings or short bullet prefixes
+        # Skip pure markdown headings
+        if cleaned.startswith("#"):
+            continue
         cleaned_no_cite = _CITATION_GROUP_RE.sub("", cleaned).strip(" -*#\t")
         if len(cleaned_no_cite.split()) < 4:
             continue
@@ -43,9 +73,12 @@ def extract_claims(answer: str) -> list[str]:
 
 
 def parse_citation_indices(text: str) -> list[int]:
-    """Extract sorted unique 1-based citation numbers like [1], [2], [1, 3]."""
+    """Extract sorted unique 1-based citation numbers from [1], [1, 2], [Source 5], ([Source 5], page=17)."""
+    if not text:
+        return []
+    normalized = normalize_inline_citations(text)
     found: set[int] = set()
-    for match in _CITATION_GROUP_RE.findall(text or ""):
+    for match in _CITATION_GROUP_RE.findall(normalized):
         for num in match.split(","):
             num = num.strip()
             if num.isdigit():

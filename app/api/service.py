@@ -105,11 +105,21 @@ class RAGService:
         )
 
     def stream_query(self, req: QueryRequest) -> Iterator[str]:
-        """Yield SSE-formatted JSON events for streaming answers."""
+        """Yield SSE-formatted JSON events with evidence and citation policy parity with answer_query.
+
+        Intentional difference vs ``answer_query``: when claim verification marks a streamed
+        answer as ``unsupported``, ``stream_query`` immediately replaces it with the structured
+        refusal in the ``done`` event rather than triggering a second LLM repair regeneration,
+        avoiding jarring token resets on live SSE streams.
+        """
+        t_rw = time.perf_counter()
+        effective_query, rewritten = self.query_processor.process(req.question, req.history)
+        rewrite_ms = (time.perf_counter() - t_rw) * 1000.0 if rewritten else 0.0
+
         mode = req.retrieval_mode or self.settings.retrieval_mode
         total_indexed = self.vector_store.count()
         chunks, ret_ms, rr_ms = self.retrieval.run_with_timings(
-            query=req.question,
+            query=effective_query,
             mode=mode,
             dense_top_k=req.dense_top_k,
             bm25_top_k=req.bm25_top_k,
@@ -120,12 +130,20 @@ class RAGService:
         )
 
         evidence = self.generator.evidence_assessor.assess(
-            req.question, chunks, total_indexed_chunks=total_indexed
+            req.question,
+            chunks,
+            total_indexed_chunks=total_indexed,
+            retrieval_mode=mode,
         )
         use_gate = (
             self.settings.enable_evidence_gate
             if req.enable_evidence_gate is None
             else req.enable_evidence_gate
+        )
+        use_verify = (
+            self.settings.enable_citation_verification
+            if req.enable_verification is None
+            else req.enable_verification
         )
 
         if use_gate and not evidence.sufficient:
@@ -135,7 +153,7 @@ class RAGService:
                 else self.settings.refusal_message
             )
             yield f"data: {json.dumps({'type': 'token', 'content': msg})}\n\n"
-            yield f"data: {json.dumps({'type': 'done', 'abstained': True, 'refusal_reason': evidence.refusal_reason, 'evidence': evidence.to_dict(), 'references': [], 'retrieved_chunks': [c.to_dict() for c in chunks]})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'final_answer': msg, 'abstained': True, 'refusal_reason': evidence.refusal_reason, 'evidence': evidence.to_dict(), 'references': [], 'retrieved_chunks': [c.to_dict() for c in chunks], 'latency': {'query_rewrite_ms': round(rewrite_ms, 2), 'retrieval_ms': round(ret_ms, 2), 'reranking_ms': round(rr_ms, 2), 'total_ms': round(rewrite_ms + ret_ms + rr_ms, 2)}})}\n\n"
             return
 
         collected: list[str] = []
@@ -151,15 +169,67 @@ class RAGService:
         except OllamaUnavailableError as exc:
             err = f"Local LLM unavailable: {exc}"
             yield f"data: {json.dumps({'type': 'token', 'content': err})}\n\n"
-            yield f"data: {json.dumps({'type': 'done', 'abstained': True, 'refusal_reason': 'model_inference_failure', 'evidence': evidence.to_dict(), 'references': []})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'final_answer': err, 'abstained': True, 'refusal_reason': 'model_inference_failure', 'evidence': evidence.to_dict(), 'references': []})}\n\n"
             return
 
         gen_ms = (time.perf_counter() - t_gen) * 1000.0
-        full_answer = "".join(collected).strip()
-        report = self.generator.verifier.verify(full_answer, included)
-        refs = self.generator.verifier.build_used_references(
-            included, report.used_citation_indices
+        from app.schemas import VerificationReport
+        from app.verification.verifier import normalize_inline_citations
+
+        raw_answer = "".join(collected).strip()
+        full_answer = normalize_inline_citations(raw_answer)
+
+        # Check model self-refusal
+        refusal_prefixes = (
+            "i couldn't find sufficient information",
+            "i don't know based on the provided documents",
+            "i do not know based on the provided documents",
         )
+        if full_answer.lower().startswith(refusal_prefixes):
+            tot_ms = rewrite_ms + ret_ms + rr_ms + gen_ms
+            msg = self.settings.refusal_message
+            self.query_logger.log(
+                question=req.question, documents=included, answer=msg,
+                confidence=evidence.level, retrieval_mode=mode,
+                evidence_score=evidence.evidence_score, citation_status="abstained",
+                refusal_reason="insufficient_evidence", abstained=True,
+                latency={"query_rewrite_ms": rewrite_ms, "retrieval_ms": ret_ms, "reranking_ms": rr_ms, "generation_ms": gen_ms, "total_ms": tot_ms},
+                model_name=req.model or self.settings.ollama_model,
+            )
+            yield f"data: {json.dumps({'type': 'done', 'final_answer': msg, 'abstained': True, 'refusal_reason': 'insufficient_evidence', 'evidence': evidence.to_dict(), 'references': [], 'retrieved_chunks': [c.to_dict() for c in included], 'latency': {'query_rewrite_ms': round(rewrite_ms, 2), 'retrieval_ms': round(ret_ms, 2), 'reranking_ms': round(rr_ms, 2), 'generation_ms': round(gen_ms, 2), 'total_ms': round(tot_ms, 2)}})}\n\n"
+            return
+
+        t_ver = time.perf_counter()
+        abstained = False
+        refusal_reason = "none"
+        if use_verify:
+            report = self.generator.verifier.verify(full_answer, included)
+            # Never present completely unsupported answers as verified (AUD-02)
+            if report.status == "unsupported":
+                abstained = True
+                refusal_reason = "unsupported_claims"
+                full_answer = self.settings.refusal_message
+                refs = []
+            else:
+                refs = self.generator.verifier.build_used_references(
+                    included, report.used_citation_indices
+                )
+        else:
+            report = VerificationReport(
+                status="unverified",
+                citation_validity_rate=0.0,
+                claim_support_rate=0.0,
+                unsupported_claim_count=0,
+                total_claims=0,
+                used_citation_indices=[],
+                claims=[],
+                nli_available=False,
+            )
+            refs = self.generator.verifier.build_used_references(
+                included, list(range(1, len(included) + 1))
+            )
+        ver_ms = (time.perf_counter() - t_ver) * 1000.0
+        tot_ms = rewrite_ms + ret_ms + rr_ms + gen_ms + ver_ms
 
         self.query_logger.log(
             question=req.question,
@@ -168,19 +238,21 @@ class RAGService:
             confidence=evidence.level,
             retrieval_mode=mode,
             evidence_score=evidence.evidence_score,
-            citation_status=report.status,
-            refusal_reason="none",
-            abstained=False,
+            citation_status="abstained" if abstained else report.status,
+            refusal_reason=refusal_reason,
+            abstained=abstained,
             latency={
+                "query_rewrite_ms": rewrite_ms,
                 "retrieval_ms": ret_ms,
                 "reranking_ms": rr_ms,
                 "generation_ms": gen_ms,
-                "total_ms": ret_ms + rr_ms + gen_ms,
+                "verification_ms": ver_ms,
+                "total_ms": tot_ms,
             },
             model_name=req.model or self.settings.ollama_model,
         )
 
-        yield f"data: {json.dumps({'type': 'done', 'abstained': False, 'refusal_reason': 'none', 'evidence': evidence.to_dict(), 'verification': report.to_dict(), 'references': refs, 'retrieved_chunks': [c.to_dict() for c in included], 'latency': {'retrieval_ms': round(ret_ms, 2), 'reranking_ms': round(rr_ms, 2), 'generation_ms': round(gen_ms, 2), 'total_ms': round(ret_ms + rr_ms + gen_ms, 2)}})}\n\n"
+        yield f"data: {json.dumps({'type': 'done', 'final_answer': full_answer, 'abstained': abstained, 'refusal_reason': refusal_reason, 'evidence': evidence.to_dict(), 'verification': report.to_dict(), 'references': refs, 'retrieved_chunks': [c.to_dict() for c in included], 'latency': {'query_rewrite_ms': round(rewrite_ms, 2), 'retrieval_ms': round(ret_ms, 2), 'reranking_ms': round(rr_ms, 2), 'generation_ms': round(gen_ms, 2), 'verification_ms': round(ver_ms, 2), 'total_ms': round(tot_ms, 2)}})}\n\n"
 
     def health_status(self) -> dict[str, Any]:
         ollama_ok = self.ollama.is_available()
@@ -211,16 +283,24 @@ class RAGService:
         }
 
     def get_metrics(self) -> dict[str, Any]:
-        results_file = Path(self.settings.benchmark_dir) / "results" / "ablation_results.json"
-        errors_file = Path(self.settings.benchmark_dir) / "results" / "per_question_errors.json"
-        ablation = None
-        errors: list[dict[str, Any]] = []
-        if results_file.exists():
-            ablation = json.loads(results_file.read_text(encoding="utf-8"))
-        if errors_file.exists():
-            errors = json.loads(errors_file.read_text(encoding="utf-8"))[:100]
+        """Serve current benchmark artifacts (preferring v2 over historical v1; AUD-05)."""
+        bench_dir = Path(self.settings.benchmark_dir)
+        v2_opt = bench_dir / "results_v2" / "retrieval_optimization.json"
+        v2_cal = bench_dir / "results_v2" / "evidence_calibration.json"
+        v1_results = bench_dir / "results" / "ablation_results.json"
+        v1_errors = bench_dir / "results" / "per_question_errors.json"
+
+        ablation = json.loads(v1_results.read_text(encoding="utf-8")) if v1_results.exists() else None
+        errors = json.loads(v1_errors.read_text(encoding="utf-8"))[:100] if v1_errors.exists() else []
+        v2_optimization = json.loads(v2_opt.read_text(encoding="utf-8")) if v2_opt.exists() else None
+        v2_calibration = json.loads(v2_cal.read_text(encoding="utf-8")) if v2_cal.exists() else None
+
+        active_version = "benchmark_v2" if (v2_optimization or v2_calibration) else "benchmark_v1"
         return {
-            "available": ablation is not None,
+            "available": bool(ablation or v2_optimization or v2_calibration),
+            "active_version": active_version,
+            "v2_optimization": v2_optimization,
+            "v2_calibration": v2_calibration,
             "ablation": ablation,
             "errors": errors,
         }

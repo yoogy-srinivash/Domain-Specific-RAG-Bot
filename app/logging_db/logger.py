@@ -22,8 +22,11 @@ class QueryLogger:
         self.log_qa_content = settings.log_qa_content
         self.database_url = database_url
         self._db_ready = False
+        self.last_error: Optional[str] = None
         if self.enabled:
             self._db_ready = init_db(self.database_url)
+            if not self._db_ready:
+                self.last_error = "database_init_failed"
 
     def log(
         self,
@@ -83,8 +86,10 @@ class QueryLogger:
                 )
                 session.add(entry)
                 session.commit()
+            self.last_error = None
             return True
         except Exception as exc:
+            self.last_error = str(exc)
             logger.warning("Failed to log query to database (continuing safely): %s", exc)
             return False
 
@@ -101,7 +106,9 @@ class QueryLogger:
                     .limit(max(1, min(limit, 500)))
                     .all()
                 )
+                self.last_error = None
                 return [row.to_dict() for row in rows]
         except Exception as exc:
+            self.last_error = str(exc)
             logger.warning("Failed to read query history: %s", exc)
             return []

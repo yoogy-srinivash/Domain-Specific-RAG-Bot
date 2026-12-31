@@ -8,6 +8,24 @@ from app.ingestion.embedder import VectorStoreManager
 from app.schemas import RetrievedChunk
 
 
+def distance_to_similarity(raw_distance: float, space: str = "cosine") -> float:
+    """Convert a ChromaDB distance into a continuous, monotonic similarity score in [0, 1].
+
+    Distance semantics in ChromaDB:
+    - `cosine`: `d = 1 - cos(u, v)` in [0, 2]; identical vectors have `d = 0`.
+      `sim = clamp(1 - d, 0, 1)` is continuous and strictly non-increasing.
+    - `l2`: squared Euclidean distance in [0, +inf).
+      `sim = 1 / (1 + max(0, d))` is continuous and strictly decreasing.
+    - `ip`: inner-product distance `1 - dot(u, v)`.
+      `sim = clamp(1 - d, 0, 1)`.
+    """
+    d = float(raw_distance)
+    metric = (space or "cosine").strip().lower()
+    if metric == "l2":
+        return float(1.0 / (1.0 + max(0.0, d)))
+    return float(max(0.0, min(1.0, 1.0 - d)))
+
+
 class DenseRetriever:
     """Queries ChromaDB and returns structured candidates with vector distances and ranks."""
 
@@ -19,6 +37,10 @@ class DenseRetriever:
         self.vector_store = vector_store or VectorStoreManager(
             persist_directory=persist_directory
         )
+
+    def _space(self) -> str:
+        meta = getattr(self.vector_store.collection, "metadata", None) or {}
+        return str(meta.get("hnsw:space") or "cosine").lower()
 
     def retrieve(
         self,
@@ -36,6 +58,7 @@ class DenseRetriever:
         k = min(max(1, top_k), total_count)
         query_embedding = self.vector_store.embed_texts([query])[0]
         where_clause = {"source": source_filter} if source_filter else None
+        space = self._space()
 
         res = self.vector_store.collection.query(
             query_embeddings=[query_embedding],
@@ -55,12 +78,7 @@ class DenseRetriever:
         ):
             meta = meta or {}
             raw_dist = float(dist)
-            # Cosine distance is in [0, 2]; convert to bounded similarity in [0, 1]
-            # (For legacy L2 collections, 1 / (1 + dist) also stays in (0, 1].)
-            if raw_dist <= 1.0:
-                sim = max(0.0, min(1.0, 1.0 - raw_dist))
-            else:
-                sim = max(0.0, min(1.0, 1.0 / (1.0 + raw_dist)))
+            sim = distance_to_similarity(raw_dist, space=space)
 
             page_val = meta.get("page", 1)
             try:
@@ -79,7 +97,7 @@ class DenseRetriever:
                     dense_score=sim,
                     vector_distance=raw_dist,
                     dense_rank=rank,
-                    metadata=dict(meta),
+                    metadata={**dict(meta), "distance_metric": space},
                 )
             )
         return results

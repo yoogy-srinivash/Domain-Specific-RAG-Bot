@@ -38,6 +38,33 @@ type Tab = "chat" | "documents" | "evaluation" | "settings";
 const fmt = (val: number | null | undefined, digits = 3) =>
   val === null || val === undefined ? "N/A" : val.toFixed(digits);
 
+const VERIFY_LABELS: Record<string, { label: string; cls: string }> = {
+  verified: { label: "Verified", cls: "text-emerald-700 dark:text-emerald-400" },
+  partially_supported: { label: "Partially supported", cls: "text-amber-700 dark:text-amber-400" },
+  unsupported: { label: "Unsupported", cls: "text-red-700 dark:text-red-400" },
+  unverified: { label: "Not verified", cls: "text-stone-500 dark:text-zinc-400" },
+  abstained: { label: "Abstained", cls: "text-stone-500 dark:text-zinc-400" },
+};
+
+const REFUSAL_LABELS: Record<string, string> = {
+  no_documents_indexed: "No documents uploaded",
+  no_relevant_evidence: "No matching content found",
+  insufficient_evidence: "Not enough info in documents",
+  unsupported_claims: "Answer lacked document support",
+  model_inference_failure: "Model unavailable",
+};
+
+const fmtSec = (ms?: number) => (ms === undefined || ms === null ? "—" : `${(ms / 1000).toFixed(1)}s`);
+
+const scoringLabel = (ev: { scoring_method?: string; is_calibrated_probability: boolean }) =>
+  ev.scoring_method === "calibrated_lr_v2"
+    ? "Calibrated Evidence (LR)"
+    : ev.scoring_method === "logistic_regression_v2"
+    ? "Evidence (LR)"
+    : ev.is_calibrated_probability
+    ? "Calibrated Evidence"
+    : "Heuristic Evidence";
+
 export default function App() {
   const [tab, setTab] = useState<Tab>("chat");
   const [dark, setDark] = useState(false);
@@ -65,6 +92,7 @@ export default function App() {
   const [enableVerification, setEnableVerification] = useState<boolean>(true);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -114,6 +142,8 @@ export default function App() {
     setLoading(true);
     setSelectedRef(null);
 
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
       await streamQuery({
         question: q,
@@ -123,6 +153,7 @@ export default function App() {
         rrf_k: rrfK,
         enable_evidence_gate: enableGate,
         enable_verification: enableVerification,
+        signal: controller.signal,
         onToken: (tok) => {
           setMessages((prev) =>
             prev.map((m) =>
@@ -139,6 +170,7 @@ export default function App() {
               m.id === botId
                 ? {
                     ...m,
+                    content: payload.final_answer || m.content,
                     abstained: payload.abstained,
                     refusal_reason: payload.refusal_reason,
                     evidence: payload.evidence,
@@ -154,18 +186,29 @@ export default function App() {
         },
       });
     } catch (err: any) {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === botId
-            ? {
-                ...m,
-                content: `Request failed: ${err?.message || "Backend unreachable"}`,
-                abstained: true,
-              }
-            : m
-        )
-      );
+      if (err?.name === "AbortError") {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === botId
+              ? { ...m, content: m.content ? `${m.content}\n\n*(Stopped)*` : "Generation stopped." }
+              : m
+          )
+        );
+      } else {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === botId
+              ? {
+                  ...m,
+                  content: `Request failed: ${err?.message || "Backend unreachable"}`,
+                  abstained: true,
+                }
+              : m
+          )
+        );
+      }
     } finally {
+      abortRef.current = null;
       setLoading(false);
     }
   };
@@ -214,30 +257,106 @@ export default function App() {
     setTimeout(() => setCopiedId(null), 1500);
   };
 
-  const renderWithCitations = (text: string, refs?: ReferenceItem[]) => {
-    const parts = text.split(/(\[\d+\])/g);
-    return parts.map((part, idx) => {
-      const match = part.match(/^\[(\d+)\]$/);
-      if (!match) return <span key={idx}>{part}</span>;
-      const num = parseInt(match[1], 10);
-      const found = refs?.find((r) => r.index === num);
-      return (
-        <button
-          key={idx}
-          onClick={() => found && setSelectedRef(found)}
-          className="mx-0.5 inline-flex items-center rounded border border-teal-600/30 bg-teal-50 px-1.5 py-0 text-xs font-medium text-teal-800 hover:bg-teal-100 dark:border-teal-400/30 dark:bg-teal-950/60 dark:text-teal-300"
-          title={found ? `${found.source} (p.${found.page})` : `Citation ${num}`}
-        >
-          {part}
-        </button>
-      );
+  const renderInline = (text: string, refs?: ReferenceItem[]) => {
+    // Handle bold (**text**), inline code (`code`), and clickable citations ([1])
+    const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[\d+\])/g);
+    return tokens.map((tok, idx) => {
+      if (tok.startsWith("**") && tok.endsWith("**")) {
+        return <strong key={idx} className="font-semibold">{tok.slice(2, -2)}</strong>;
+      }
+      if (tok.startsWith("`") && tok.endsWith("`")) {
+        return (
+          <code key={idx} className="rounded bg-stone-100 dark:bg-zinc-800 px-1 py-0.5 text-[12px] font-mono">
+            {tok.slice(1, -1)}
+          </code>
+        );
+      }
+      const match = tok.match(/^\[(\d+)\]$/);
+      if (match) {
+        const num = parseInt(match[1], 10);
+        const found = refs?.find((r) => r.index === num);
+        return (
+          <button
+            key={idx}
+            type="button"
+            onClick={() => found && setSelectedRef(found)}
+            className="mx-0.5 inline-flex items-center rounded-full border border-teal-600/30 bg-teal-50 px-1.5 py-0 text-[11px] font-medium text-teal-800 hover:bg-teal-100 dark:border-teal-400/30 dark:bg-teal-950/60 dark:text-teal-300 align-baseline"
+            title={found ? `${found.source} (p.${found.page})` : `Source ${num}`}
+          >
+            {num}
+          </button>
+        );
+      }
+      return <span key={idx}>{tok}</span>;
     });
+  };
+
+  const renderMarkdownWithCitations = (text: string, refs?: ReferenceItem[]) => {
+    if (!text) return null;
+    const lines = text.split("\n");
+    const blocks: React.ReactNode[] = [];
+    let listItems: string[] = [];
+    let listType: "ul" | "ol" | null = null;
+
+    const flushList = (key: number) => {
+      if (!listType || listItems.length === 0) return;
+      if (listType === "ul") {
+        blocks.push(
+          <ul key={`list-${key}`} className="list-disc pl-5 space-y-1 my-1.5">
+            {listItems.map((it, i) => <li key={i}>{renderInline(it, refs)}</li>)}
+          </ul>
+        );
+      } else {
+        blocks.push(
+          <ol key={`list-${key}`} className="list-decimal pl-5 space-y-1 my-1.5">
+            {listItems.map((it, i) => <li key={i}>{renderInline(it, refs)}</li>)}
+          </ol>
+        );
+      }
+      listItems = [];
+      listType = null;
+    };
+
+    lines.forEach((raw, idx) => {
+      const line = raw.trim();
+      if (!line) {
+        flushList(idx);
+        return;
+      }
+      if (line.startsWith("### ")) {
+        flushList(idx);
+        blocks.push(<h4 key={idx} className="text-sm font-semibold mt-2.5 mb-1">{renderInline(line.slice(4), refs)}</h4>);
+      } else if (line.startsWith("## ")) {
+        flushList(idx);
+        blocks.push(<h3 key={idx} className="text-sm font-semibold mt-3 mb-1">{renderInline(line.slice(3), refs)}</h3>);
+      } else if (line.startsWith("# ")) {
+        flushList(idx);
+        blocks.push(<h3 key={idx} className="text-[15px] font-semibold mt-3 mb-1">{renderInline(line.slice(2), refs)}</h3>);
+      } else if (/^[-*•]\s+/.test(line)) {
+        if (listType !== "ul") {
+          flushList(idx);
+          listType = "ul";
+        }
+        listItems.push(line.replace(/^[-*•]\s+/, ""));
+      } else if (/^\d+\.\s+/.test(line)) {
+        if (listType !== "ol") {
+          flushList(idx);
+          listType = "ol";
+        }
+        listItems.push(line.replace(/^\d+\.\s+/, ""));
+      } else {
+        flushList(idx);
+        blocks.push(<p key={idx} className="my-1.5 leading-relaxed">{renderInline(line, refs)}</p>);
+      }
+    });
+    flushList(lines.length);
+    return <div className="space-y-0.5">{blocks}</div>;
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-stone-50 text-stone-900 dark:bg-zinc-950 dark:text-zinc-100">
       {/* Header */}
-      <header className="h-14 border-b border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 flex items-center justify-between">
+      <header className="min-h-14 py-2 border-b border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           <ShieldCheck className="w-5 h-5 text-teal-700 dark:text-teal-400" />
           <div>
@@ -308,46 +427,87 @@ export default function App() {
                     }`}
                   >
                     <div
-                      className={`rounded-lg border px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                      className={`rounded-lg border px-4 py-3 text-sm leading-relaxed ${
                         m.role === "user"
-                          ? "bg-stone-900 text-white border-stone-900 dark:bg-zinc-100 dark:text-zinc-900"
+                          ? "bg-stone-900 text-white border-stone-900 dark:bg-zinc-100 dark:text-zinc-900 whitespace-pre-wrap"
                           : "bg-white border-stone-200 dark:bg-zinc-900 dark:border-zinc-800"
                       }`}
                     >
                       {m.role === "assistant"
-                        ? renderWithCitations(m.content || (loading ? "Thinking..." : ""), m.references)
+                        ? renderMarkdownWithCitations(m.content || (loading ? "Thinking..." : ""), m.references)
                         : m.content}
+
+                      {m.role === "assistant" && m.references && m.references.length > 0 && (
+                        <div className="mt-3 pt-2.5 border-t border-stone-100 dark:border-zinc-800">
+                          <div className="text-[11px] font-medium text-stone-500 dark:text-zinc-400 mb-1">
+                            References
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {m.references.map((ref) => (
+                              <button
+                                key={ref.chunk_id}
+                                type="button"
+                                onClick={() => setSelectedRef(ref)}
+                                className="inline-flex items-center gap-1 rounded border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-800/60 px-2 py-0.5 text-[11px] text-stone-700 dark:text-zinc-300 hover:border-teal-600"
+                              >
+                                <span className="font-semibold text-teal-700 dark:text-teal-400">[{ref.index}]</span>
+                                <span className="truncate max-w-[180px]">{ref.source}</span>
+                                <span className="text-stone-400">p.{ref.page}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {m.role === "assistant" && m.evidence && (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-stone-500 dark:text-zinc-400 px-1">
-                        <span>
-                          {m.evidence.is_calibrated_probability ? "Calibrated" : "Heuristic"} Evidence:{" "}
-                          <strong className="text-stone-700 dark:text-zinc-200">
-                            {m.evidence.level} ({m.evidence.evidence_score.toFixed(2)})
-                          </strong>
-                        </span>
-                        {m.verification && (
+                      <div className="mt-1.5 px-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-stone-500 dark:text-zinc-400">
                           <span>
-                            Verification:{" "}
-                            <strong className="font-mono">{m.verification.status}</strong>
+                            {scoringLabel(m.evidence)}:{" "}
+                            <strong className="text-stone-700 dark:text-zinc-200">
+                              {m.evidence.level} ({m.evidence.evidence_score.toFixed(2)})
+                            </strong>
                           </span>
-                        )}
-                        {m.refusal_reason && m.refusal_reason !== "none" && (
-                          <span>
-                            Refusal: <strong className="font-mono">{m.refusal_reason}</strong>
-                          </span>
-                        )}
-                        {m.latency?.total_ms !== undefined && (
-                          <span>{m.latency.total_ms.toFixed(0)} ms</span>
-                        )}
-                        <button
-                          onClick={() => copyText(m.id, m.content)}
-                          className="ml-auto inline-flex items-center gap-1 hover:text-stone-800 dark:hover:text-zinc-200"
-                        >
-                          {copiedId === m.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                          {copiedId === m.id ? "Copied" : "Copy"}
-                        </button>
+                          {m.verification && (
+                            <span className={`font-medium ${VERIFY_LABELS[m.verification.status]?.cls || ""}`}>
+                              {VERIFY_LABELS[m.verification.status]?.label || m.verification.status}
+                            </span>
+                          )}
+                          {m.refusal_reason && m.refusal_reason !== "none" && (
+                            <span className="text-stone-600 dark:text-zinc-300">
+                              {REFUSAL_LABELS[m.refusal_reason] || m.refusal_reason}
+                            </span>
+                          )}
+                          {m.latency?.total_ms !== undefined && (
+                            <span>{fmtSec(m.latency.total_ms)}</span>
+                          )}
+                          <button
+                            onClick={() => copyText(m.id, m.content)}
+                            className="ml-auto inline-flex items-center gap-1 hover:text-stone-800 dark:hover:text-zinc-200"
+                          >
+                            {copiedId === m.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            {copiedId === m.id ? "Copied" : "Copy"}
+                          </button>
+                        </div>
+
+                        <details className="text-[11px] text-stone-500 dark:text-zinc-400">
+                          <summary className="cursor-pointer select-none hover:text-stone-700 dark:hover:text-zinc-200">
+                            Technical details
+                          </summary>
+                          <div className="mt-1 flex flex-wrap gap-3 font-mono text-[10px] rounded border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-2.5 py-1.5">
+                            <span>mode:{m.retrieval_mode || retrievalMode}</span>
+                            <span>scorer:{m.evidence.scoring_method || "heuristic"}</span>
+                            <span>model:{m.model_name || selectedModel}</span>
+                            {m.latency?.retrieval_ms !== undefined && <span>ret:{fmtSec(m.latency.retrieval_ms)}</span>}
+                            {m.latency?.reranking_ms !== undefined && <span>rerank:{fmtSec(m.latency.reranking_ms)}</span>}
+                            {m.latency?.generation_ms !== undefined && <span>gen:{fmtSec(m.latency.generation_ms)}</span>}
+                            {m.latency?.verification_ms !== undefined && <span>verify:{fmtSec(m.latency.verification_ms)}</span>}
+                            {m.verification && (
+                              <span>claims:{m.verification.total_claims - m.verification.unsupported_claim_count}/{m.verification.total_claims}</span>
+                            )}
+                          </div>
+                        </details>
                       </div>
                     )}
                   </div>
@@ -377,14 +537,23 @@ export default function App() {
                     Clear
                   </button>
                 )}
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="px-4 py-2 rounded-md bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-sm font-medium inline-flex items-center gap-1.5"
-                >
-                  <Send className="w-4 h-4" />
-                  Send
-                </button>
+                {loading ? (
+                  <button
+                    type="button"
+                    onClick={() => abortRef.current?.abort()}
+                    className="px-4 py-2 rounded-md bg-red-700 hover:bg-red-800 text-white text-sm font-medium"
+                  >
+                    Stop
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-md bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium inline-flex items-center gap-1.5"
+                  >
+                    <Send className="w-4 h-4" />
+                    Send
+                  </button>
+                )}
               </form>
             </section>
 
@@ -539,11 +708,11 @@ export default function App() {
             <div>
               <h2 className="text-base font-semibold">Evaluation Dashboard</h2>
               <p className="text-xs text-stone-500 dark:text-zinc-400">
-                Displays actual measured outputs from <code>data/benchmark/results/ablation_results.json</code>.
+                Active benchmark: <strong className="font-mono">{metrics?.active_version || "N/A"}</strong>. Displays measured outputs from the backend metrics API.
               </p>
             </div>
 
-            {!metrics?.available || !metrics.ablation ? (
+            {!metrics?.available ? (
               <div className="rounded-lg border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 text-center text-sm text-stone-500">
                 No benchmark results found yet. Run{" "}
                 <code className="font-mono">python -m app.evaluation.run_evaluation --split test</code>{" "}
@@ -551,66 +720,193 @@ export default function App() {
               </div>
             ) : (
               <>
-                <div className="text-xs text-stone-500 flex flex-wrap gap-4">
-                  <span>Dataset: <strong>{metrics.ablation.dataset_version}</strong></span>
-                  <span>Split: <strong>{metrics.ablation.dataset_split}</strong> (n={metrics.ablation.n_questions})</span>
-                  <span>Review status: <code className="font-mono">{metrics.ablation.review_status}</code></span>
-                </div>
+                {/* Active Benchmark v2 Section */}
+                {(metrics.v2_optimization || metrics.v2_calibration) && (
+                  <div className="space-y-5">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="inline-flex items-center rounded-full bg-teal-50 dark:bg-teal-950/60 border border-teal-600/30 px-2.5 py-0.5 text-[11px] font-medium text-teal-800 dark:text-teal-300">
+                        Active: benchmark_v2
+                      </span>
+                      <span className="text-xs text-stone-500">
+                        Synthetic benchmark (200/200 unique, 0 dev/test leaks) — model &amp; threshold selection strictly on dev split.
+                      </span>
+                    </div>
 
-                <div className="rounded-lg border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-x-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead className="border-b border-stone-200 dark:border-zinc-800 text-stone-500">
-                      <tr>
-                        <th className="p-3 font-medium">Mode</th>
-                        <th className="p-3 font-medium text-right">Recall@1</th>
-                        <th className="p-3 font-medium text-right">Recall@5</th>
-                        <th className="p-3 font-medium text-right">MRR@10</th>
-                        <th className="p-3 font-medium text-right">nDCG@10</th>
-                        <th className="p-3 font-medium text-right">Correct Refusal</th>
-                        <th className="p-3 font-medium text-right">False Refusal</th>
-                        <th className="p-3 font-medium text-right">p50 (ms)</th>
-                        <th className="p-3 font-medium text-right">p95 (ms)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-stone-100 dark:divide-zinc-800 font-mono">
-                      {metrics.ablation.modes.map((m) => (
-                        <tr key={m.mode}>
-                          <td className="p-3 font-sans font-medium">{m.mode}</td>
-                          <td className="p-3 text-right">{fmt(m.retrieval_metrics["recall@1"])}</td>
-                          <td className="p-3 text-right">{fmt(m.retrieval_metrics["recall@5"])}</td>
-                          <td className="p-3 text-right">{fmt(m.retrieval_metrics["mrr@10"])}</td>
-                          <td className="p-3 text-right">{fmt(m.retrieval_metrics["ndcg@10"])}</td>
-                          <td className="p-3 text-right">{fmt(m.refusal_metrics["correct_refusal_rate"])}</td>
-                          <td className="p-3 text-right">{fmt(m.refusal_metrics["false_refusal_rate"])}</td>
-                          <td className="p-3 text-right">{fmt(m.latency_ms["total_p50"], 1)}</td>
-                          <td className="p-3 text-right">{fmt(m.latency_ms["total_p95"], 1)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                {metrics.errors.length > 0 && (
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                      Sample Failed Questions ({metrics.errors.length} shown)
-                    </h3>
-                    <div className="rounded-lg border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-stone-100 dark:divide-zinc-800 max-h-80 overflow-y-auto">
-                      {metrics.errors.slice(0, 25).map((err, i) => (
-                        <div key={i} className="p-3 text-xs flex items-start justify-between gap-4">
-                          <div>
-                            <span className="font-mono text-stone-500 mr-2">
-                              {err.question_id} [{err.mode}]
-                            </span>
-                            <span>{err.question}</span>
-                          </div>
-                          <span className="shrink-0 font-mono text-[10px] px-1.5 py-0.5 rounded bg-stone-100 dark:bg-zinc-800 text-stone-600 dark:text-zinc-300">
-                            {err.failure_type}
+                    {metrics.v2_optimization && (
+                      <div className="rounded-lg border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-600 dark:text-zinc-300">
+                            Retrieval Optimization (Selected on dev: <span className="font-mono text-teal-700 dark:text-teal-400">{metrics.v2_optimization.selected_on_dev}</span>)
+                          </h3>
+                          <span className="text-[11px] text-stone-500">
+                            dev n={metrics.v2_optimization.dev_answerable_n} · held-out test n={metrics.v2_optimization.test_answerable_n}
                           </span>
                         </div>
-                      ))}
-                    </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs text-left">
+                            <thead className="border-b border-stone-200 dark:border-zinc-800 text-stone-500">
+                              <tr>
+                                <th className="p-2 font-medium">Held-out Test Config</th>
+                                <th className="p-2 font-medium text-right">Recall@1</th>
+                                <th className="p-2 font-medium text-right">Recall@3</th>
+                                <th className="p-2 font-medium text-right">Recall@5</th>
+                                <th className="p-2 font-medium text-right">Recall@10</th>
+                                <th className="p-2 font-medium text-right">MRR@10</th>
+                                <th className="p-2 font-medium text-right">nDCG@10</th>
+                                <th className="p-2 font-medium text-right">p50 (ms)</th>
+                                <th className="p-2 font-medium text-right">p95 (ms)</th>
+                              </tr>
+                            </thead>
+                            <tbody className="font-mono">
+                              <tr>
+                                <td className="p-2 font-sans font-medium">{metrics.v2_optimization.held_out_test_winner.config_name}</td>
+                                <td className="p-2 text-right">{fmt(metrics.v2_optimization.held_out_test_winner.retrieval_metrics["recall@1"])}</td>
+                                <td className="p-2 text-right">{fmt(metrics.v2_optimization.held_out_test_winner.retrieval_metrics["recall@3"])}</td>
+                                <td className="p-2 text-right">{fmt(metrics.v2_optimization.held_out_test_winner.retrieval_metrics["recall@5"])}</td>
+                                <td className="p-2 text-right">{fmt(metrics.v2_optimization.held_out_test_winner.retrieval_metrics["recall@10"])}</td>
+                                <td className="p-2 text-right">{fmt(metrics.v2_optimization.held_out_test_winner.retrieval_metrics["mrr@10"])}</td>
+                                <td className="p-2 text-right">{fmt(metrics.v2_optimization.held_out_test_winner.retrieval_metrics["ndcg@10"])}</td>
+                                <td className="p-2 text-right">{fmt(metrics.v2_optimization.held_out_test_winner.latency_p50_ms, 1)}</td>
+                                <td className="p-2 text-right">{fmt(metrics.v2_optimization.held_out_test_winner.latency_p95_ms, 1)}</td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {metrics.v2_calibration && (
+                      <div className="rounded-lg border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-600 dark:text-zinc-300">
+                            Evidence Gate Calibration (Held-Out Test n={metrics.v2_calibration.test_n})
+                          </h3>
+                          {metrics.v2_calibration.selected_model && (
+                            <span className="text-[11px] text-teal-700 dark:text-teal-400 font-mono">
+                              Deployed: {metrics.v2_calibration.selected_model} (t={metrics.v2_calibration.selected_threshold})
+                            </span>
+                          )}
+                        </div>
+                        {metrics.v2_calibration.selection_rationale && (
+                          <p className="text-[11px] text-stone-500 dark:text-zinc-400">
+                            {metrics.v2_calibration.selection_rationale}
+                          </p>
+                        )}
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs text-left">
+                            <thead className="border-b border-stone-200 dark:border-zinc-800 text-stone-500">
+                              <tr>
+                                <th className="p-2 font-medium">Method</th>
+                                <th className="p-2 font-medium text-right">Threshold</th>
+                                <th className="p-2 font-medium text-right">Correct Refusal</th>
+                                <th className="p-2 font-medium text-right">False Refusal</th>
+                                <th className="p-2 font-medium text-right">Precision</th>
+                                <th className="p-2 font-medium text-right">Recall</th>
+                                <th className="p-2 font-medium text-right">Ans. F1</th>
+                                <th className="p-2 font-medium text-right">Brier</th>
+                                <th className="p-2 font-medium text-right">AP</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-stone-100 dark:divide-zinc-800 font-mono">
+                              {Object.entries(metrics.v2_calibration.held_out_test_results).map(([name, row]) => {
+                                const isDeployed =
+                                  metrics.v2_calibration?.selected_model === "logistic_regression"
+                                    ? name === "logistic_regression_dev_tuned"
+                                    : name === "calibrated_lr_dev_tuned";
+                                return (
+                                  <tr key={name} className={isDeployed ? "bg-teal-50/50 dark:bg-teal-950/30" : ""}>
+                                    <td className="p-2 font-sans font-medium">
+                                      {name}
+                                      {isDeployed && (
+                                        <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-teal-700 text-white">
+                                          deployed
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="p-2 text-right">{fmt(row.threshold, 3)}</td>
+                                    <td className="p-2 text-right">{fmt(row.correct_refusal_rate)}</td>
+                                    <td className="p-2 text-right">{fmt(row.false_refusal_rate)}</td>
+                                    <td className="p-2 text-right">{fmt(row.answerability_precision)}</td>
+                                    <td className="p-2 text-right">{fmt(row.answerability_recall)}</td>
+                                    <td className="p-2 text-right">{fmt(row.answerability_f1)}</td>
+                                    <td className="p-2 text-right">{fmt(row.brier_score, 4)}</td>
+                                    <td className="p-2 text-right">{fmt(row.average_precision, 4)}</td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
                   </div>
+                )}
+
+                {/* Historical Benchmark v1 Section (clearly separated) */}
+                {metrics.ablation && (
+                  <details className="rounded-lg border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-4">
+                    <summary className="cursor-pointer select-none text-xs font-semibold uppercase tracking-wider text-stone-500">
+                      Historical Baseline — {metrics.ablation.dataset_version} (superseded; split={metrics.ablation.dataset_split}, n={metrics.ablation.n_questions})
+                    </summary>
+                    <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-400">
+                      Preserved for audit history only. <code>benchmark_v1</code> contained 26 duplicate questions and 18 dev/test exact leaks; use <code>benchmark_v2</code> above for current decisions.
+                    </p>
+                    <div className="mt-3 overflow-x-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="border-b border-stone-200 dark:border-zinc-800 text-stone-500">
+                          <tr>
+                            <th className="p-2 font-medium">Mode</th>
+                            <th className="p-2 font-medium text-right">Recall@1</th>
+                            <th className="p-2 font-medium text-right">Recall@5</th>
+                            <th className="p-2 font-medium text-right">MRR@10</th>
+                            <th className="p-2 font-medium text-right">nDCG@10</th>
+                            <th className="p-2 font-medium text-right">Correct Refusal</th>
+                            <th className="p-2 font-medium text-right">False Refusal</th>
+                            <th className="p-2 font-medium text-right">p50 (ms)</th>
+                            <th className="p-2 font-medium text-right">p95 (ms)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-stone-100 dark:divide-zinc-800 font-mono">
+                          {metrics.ablation.modes.map((m) => (
+                            <tr key={m.mode}>
+                              <td className="p-2 font-sans font-medium">{m.mode}</td>
+                              <td className="p-2 text-right">{fmt(m.retrieval_metrics["recall@1"])}</td>
+                              <td className="p-2 text-right">{fmt(m.retrieval_metrics["recall@5"])}</td>
+                              <td className="p-2 text-right">{fmt(m.retrieval_metrics["mrr@10"])}</td>
+                              <td className="p-2 text-right">{fmt(m.retrieval_metrics["ndcg@10"])}</td>
+                              <td className="p-2 text-right">{fmt(m.refusal_metrics["correct_refusal_rate"])}</td>
+                              <td className="p-2 text-right">{fmt(m.refusal_metrics["false_refusal_rate"])}</td>
+                              <td className="p-2 text-right">{fmt(m.latency_ms["total_p50"], 1)}</td>
+                              <td className="p-2 text-right">{fmt(m.latency_ms["total_p95"], 1)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {metrics.errors.length > 0 && (
+                      <div className="mt-4 space-y-2">
+                        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                          Historical v1 Sample Failed Questions ({metrics.errors.length} shown)
+                        </h4>
+                        <div className="rounded border border-stone-200 dark:border-zinc-800 divide-y divide-stone-100 dark:divide-zinc-800 max-h-64 overflow-y-auto">
+                          {metrics.errors.slice(0, 25).map((err, i) => (
+                            <div key={i} className="p-2.5 text-xs flex items-start justify-between gap-4">
+                              <div>
+                                <span className="font-mono text-stone-500 mr-2">
+                                  {err.question_id} [{err.mode}]
+                                </span>
+                                <span>{err.question}</span>
+                              </div>
+                              <span className="shrink-0 font-mono text-[10px] px-1.5 py-0.5 rounded bg-stone-100 dark:bg-zinc-800 text-stone-600 dark:text-zinc-300">
+                                {err.failure_type}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </details>
                 )}
               </>
             )}

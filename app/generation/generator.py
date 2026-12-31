@@ -20,7 +20,7 @@ from app.schemas import (
     RetrievedChunk,
     VerificationReport,
 )
-from app.verification.verifier import CitationVerifier
+from app.verification.verifier import CitationVerifier, normalize_inline_citations
 
 logger = get_logger("generation.generator")
 
@@ -139,6 +139,7 @@ class AnswerGenerator:
             query=query,
             chunks=documents,
             total_indexed_chunks=total_indexed_chunks,
+            retrieval_mode=retrieval_mode,
         )
         latency.evidence_gate_ms = (time.perf_counter() - t_gate) * 1000.0
 
@@ -219,7 +220,7 @@ class AnswerGenerator:
             )
         latency.generation_ms = (time.perf_counter() - t_gen) * 1000.0
 
-        clean_answer = raw_answer.strip()
+        clean_answer = normalize_inline_citations(raw_answer.strip())
         refusal_prefixes = (
             "i couldn't find sufficient information",
             "i don't know based on the provided documents",
@@ -258,7 +259,7 @@ class AnswerGenerator:
                         repaired = self.llm.invoke(repair_prompt, model=model_override)
                     else:
                         repaired = str(self.llm.invoke(repair_prompt))
-                    repaired = repaired.strip()
+                    repaired = normalize_inline_citations(repaired.strip())
                     if repaired.lower().startswith(refusal_prefixes):
                         latency.verification_ms = (time.perf_counter() - t_ver) * 1000.0
                         latency.total_ms = (time.perf_counter() - t_start) * 1000.0 + retrieval_ms + reranking_ms + query_rewrite_ms

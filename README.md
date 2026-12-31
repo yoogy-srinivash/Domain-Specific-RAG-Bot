@@ -75,22 +75,33 @@ $$
 | `hybrid` | 0.3596 | 0.4831 | 0.5562 | 0.6910 | 0.4515 | 0.5074 | 0.3400 | 0.0337 | 0.8269 | 16.4 | 21.0 |
 | `hybrid_rerank` | 0.5506 | 0.6798 | 0.7247 | 0.7247 | 0.6225 | 0.6468 | 0.9800 | 0.4607 | 0.6957 | 250.0 | 337.5 |
 
-### B. Evidence Gate Calibration — `benchmark_v2` (tuned on `dev` `n=62` via 5-fold GroupKFold, held-out `test` `n=138`)
+### B. Evidence Gate Calibration — `benchmark_v2` (synthetic benchmark; selected on `dev` `n=62` via 5-fold GroupKFold OOF CV)
 
-| Evidence Gate | Correct Refusal | False Refusal | Ans. Precision | Ans. Recall | Ans. F1 | Brier | AP |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Heuristic default (`t=0.35`) | 0.9184 | 0.3708 | 0.9333 | 0.6292 | 0.7517 | N/A | N/A |
-| Heuristic (dev-tuned `t=0.186`) | 0.5714 | 0.0787 | 0.7961 | 0.9213 | 0.8542 | N/A | N/A |
-| Cross-encoder logit (`t=-7.37`) | 0.6122 | 0.0562 | 0.8155 | 0.9438 | 0.8750 | N/A | N/A |
-| **Logistic Regression (`t=0.52`)** | 0.7347 | **0.0899** | **0.8617** | 0.9101 | **0.8852** | **0.1233** | **0.9358** |
-| Calibrated LR (`t=0.56`) | 0.7347 | 0.1461 | 0.8539 | 0.8539 | 0.8539 | 0.1270 | 0.9342 |
+> **Model Selection Rule (dev-only):** Among probabilistic classifiers (`logistic_regression` vs. `calibrated_lr`), the deployed artifact is selected strictly on `dev` 5-fold GroupKFold OOF CV by: (1) highest `answerability_f1`, (2) lowest `brier_score`, (3) simpler model on tie. Held-out `test` results are **never** used for model selection.
+> - `logistic_regression` (dev OOF): F1 = `0.9114`, Brier = `0.0913`, `t=0.5199` → **deployed** (`logistic_regression_v2`, `is_calibrated_probability: false`)
+> - `calibrated_lr` (dev OOF): F1 = `0.9114`, Brier = `0.1048`, `t=0.5645` → not selected (experimental)
 
-### C. Retrieval Optimization — `benchmark_v2` (selected on `dev`, evaluated once on `test`)
+**Held-out `test` split (`n=138`, single evaluation pass, synthetic benchmark):**
+
+| Evidence Gate | Status | Correct Refusal | False Refusal | Ans. Precision | Ans. Recall | Ans. F1 | Brier | AP |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Heuristic default (`t=0.35`) | Fallback | 0.5510 | 0.0449 | 0.7944 | 0.9551 | 0.8673 | N/A | N/A |
+| Heuristic (dev-tuned `t=0.5142`) | Experimental | 0.6939 | 0.0899 | 0.8438 | 0.9101 | 0.8757 | N/A | N/A |
+| Cross-encoder logit (`t=-7.3666`) | Experimental | 0.6122 | 0.0562 | 0.8155 | 0.9438 | 0.8750 | N/A | N/A |
+| **Logistic Regression (`t=0.5199`)** | **Deployed (`hybrid_rerank`)** | **0.7347** | **0.0899** | **0.8617** | **0.9101** | **0.8852** | **0.1233** | **0.9358** |
+| Calibrated LR (`t=0.5645`) | Experimental | 0.7347 | 0.1461 | 0.8539 | 0.8539 | 0.8539 | 0.1270 | 0.9342 |
+
+### C. Retrieval Optimization — `benchmark_v2` (synthetic benchmark; selected on `dev`, evaluated once on `test`)
 
 - **Selected on `dev`:** `hybrid_rr_k20` (`w_dense=1.0`, `w_bm25=1.0`, `rerank_candidates=20`) — dev `R@5=0.6098`, `MRR@10=0.5142`, `nDCG@10=0.5701`.
 - **Weighted RRF without reranking (`w_dense=0.5, w_bm25=1.5`):** dev `MRR@10=0.4398` (vs `0.3761` equal-weight), `p50=57.8 ms`.
 - **Held-out `test` (`hybrid_rr_k20`):** `Recall@1=0.2978`, `Recall@3=0.5506`, `Recall@5=0.6124`, `Hit@5=0.6404`, `Recall@10=0.7247`, `Hit@10=0.7865`, `MRR@10=0.4633`, `nDCG@10=0.5144`, `p50=631.5 ms`, `p95=765.7 ms`.
-- **End-to-end LLM generation evaluation:** Skipped in this run because Ollama server was offline (`http://127.0.0.1:11434`). Run `python -m app.evaluation.run_evaluation --dataset data/benchmark/benchmark_v2.json --split test --with-llm` after starting `ollama serve`.
+
+### D. Verification & Evidence Status Summary
+
+- **Human-verified benchmark results:** None yet (`review_status` is synthetic/automated; human annotation has not been performed).
+- **Local automated test suite:** Run via `python -m pytest` (36/36 passed locally) and `ruff check app tests` (`All checks passed!`) and `npm run build` (passed locally).
+- **GitHub Actions CI:** Not verified on remote until these changes are committed and pushed.
 
 Charts and full artifacts are saved in `data/benchmark/results/` (`v1`) and `data/benchmark/results_v2/` (`v2`, including `pr_curve.png`, `calibration_curve.png`, `confusion_matrix.png`, `threshold_table.csv`, `evidence_calibration.json`, and `retrieval_optimization.json`).
 
@@ -171,8 +182,12 @@ python -m app.evaluation.run_evaluation --split test
 # Optional: include local Ollama end-to-end sample
 python -m app.evaluation.run_evaluation --split test --with-llm --llm-sample-size 12
 
+# Optional: reproduce the dev-selected evidence gate classifier artifact
+python -m app.evaluation.calibrate_evidence
+# (If data/benchmark/results_v2/evidence_lr_model.joblib is missing, the app safely falls back to the heuristic gate.)
+
 # Run unit tests & lint
-pytest
+python -m pytest
 ruff check app tests
 ```
 

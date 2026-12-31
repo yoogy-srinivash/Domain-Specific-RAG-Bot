@@ -23,6 +23,7 @@ export interface EvidenceAssessment {
   sufficient: boolean;
   evidence_score: number;
   is_calibrated_probability: boolean;
+  scoring_method?: string;
   level: "High" | "Medium" | "Low";
   refusal_reason: string;
   explanation?: string;
@@ -97,6 +98,30 @@ export interface AblationModeResult {
 
 export interface MetricsResponse {
   available: boolean;
+  active_version?: string;
+  v2_optimization?: {
+    dataset: string;
+    selected_on_dev: string;
+    dev_answerable_n: number;
+    test_answerable_n: number;
+    held_out_test_winner: {
+      config_name: string;
+      retrieval_metrics: Record<string, number | null>;
+      latency_p50_ms: number;
+      latency_p95_ms: number;
+    };
+  } | null;
+  v2_calibration?: {
+    dataset: string;
+    dev_n: number;
+    test_n: number;
+    selected_model?: string;
+    selected_scoring_method?: string;
+    selected_threshold?: number;
+    selection_rationale?: string;
+    dev_cv_results?: Record<string, Record<string, any>>;
+    held_out_test_results: Record<string, Record<string, any>>;
+  } | null;
   ablation: {
     benchmark_date: string;
     dataset_version: string;

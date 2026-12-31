@@ -29,7 +29,11 @@ from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from app.confidence.scorer import EvidenceAssessor
+from app.confidence.scorer import (
+    CLASSIFIER_FEATURE_NAMES,
+    EvidenceAssessor,
+    extract_classifier_features,
+)
 from app.config import get_settings
 from app.evaluation.metrics import refusal_metrics
 from app.logging_config import get_logger
@@ -37,17 +41,7 @@ from app.retrieval.retrieval_pipeline import RetrievalPipeline
 
 logger = get_logger("evaluation.calibrate_evidence")
 
-FEATURE_NAMES = [
-    "top_reranker_logit",
-    "mean_top3_reranker_logit",
-    "top_dense_sim",
-    "mean_top3_dense_sim",
-    "top_bm25_score",
-    "retriever_agreement",
-    "evidence_coverage",
-    "score_margin",
-    "top_rrf_score",
-]
+FEATURE_NAMES = list(CLASSIFIER_FEATURE_NAMES)
 
 
 def _extract_rich_features(
@@ -55,35 +49,9 @@ def _extract_rich_features(
     query: str,
     chunks: list,
 ) -> dict[str, float]:
-    base = assessor.extract_features(query, chunks)
-    reranks = sorted(
-        [c.reranker_score for c in chunks if c.reranker_score is not None],
-        reverse=True,
-    )
-    denses = sorted(
-        [c.dense_score for c in chunks if c.dense_score is not None],
-        reverse=True,
-    )
-    bm25s = sorted(
-        [c.bm25_score for c in chunks if c.bm25_score is not None],
-        reverse=True,
-    )
-    rrfs = sorted(
-        [c.rrf_score for c in chunks if c.rrf_score is not None],
-        reverse=True,
-    )
-    top_rr = reranks[0] if reranks else -10.0
-    second_rr = reranks[1] if len(reranks) > 1 else top_rr
+    shared = extract_classifier_features(assessor, query, chunks)
     return {
-        "top_reranker_logit": float(top_rr),
-        "mean_top3_reranker_logit": float(np.mean(reranks[:3])) if reranks else -10.0,
-        "top_dense_sim": float(denses[0]) if denses else 0.0,
-        "mean_top3_dense_sim": float(np.mean(denses[:3])) if denses else 0.0,
-        "top_bm25_score": float(bm25s[0]) if bm25s else 0.0,
-        "retriever_agreement": float(base["retriever_agreement"]),
-        "evidence_coverage": float(base["evidence_coverage"]),
-        "score_margin": float(top_rr - second_rr),
-        "top_rrf_score": float(rrfs[0]) if rrfs else 0.0,
+        **shared,
         "heuristic_score": float(assessor.assess(query, chunks).evidence_score),
     }
 
@@ -201,6 +169,7 @@ def _save_plots(
     prob_test: np.ndarray,
     abstained_test: np.ndarray,
     out_dir: Path,
+    model_label: str = "Logistic Regression",
 ) -> None:
     try:
         import matplotlib
@@ -212,7 +181,7 @@ def _save_plots(
         prec, rec, _ = precision_recall_curve(y_test, prob_test)
         ap = average_precision_score(y_test, prob_test)
         fig, ax = plt.subplots(figsize=(6.5, 4.5))
-        ax.plot(rec, prec, color="#0f766e", lw=2, label=f"Calibrated LR (AP={ap:.3f})")
+        ax.plot(rec, prec, color="#0f766e", lw=2, label=f"{model_label} (AP={ap:.3f})")
         ax.set_xlabel("Recall (Answerable)")
         ax.set_ylabel("Precision")
         ax.set_title("Evidence Gate Precision-Recall Curve (Held-Out Test)")
@@ -226,7 +195,7 @@ def _save_plots(
         prob_true, prob_pred = calibration_curve(y_test, prob_test, n_bins=8, strategy="uniform")
         fig, ax = plt.subplots(figsize=(6.5, 4.5))
         ax.plot([0, 1], [0, 1], "--", color="#64748b", label="Perfect calibration")
-        ax.plot(prob_pred, prob_true, "o-", color="#2563eb", label="Calibrated LR")
+        ax.plot(prob_pred, prob_true, "o-", color="#2563eb", label=model_label)
         ax.set_xlabel("Mean predicted probability")
         ax.set_ylabel("Fraction answerable")
         ax.set_title("Reliability / Calibration Curve (Held-Out Test)")
@@ -249,7 +218,7 @@ def _save_plots(
         ax.set_yticklabels(["Unanswerable", "Answerable"])
         ax.set_xlabel("Predicted")
         ax.set_ylabel("Actual")
-        ax.set_title("Evidence Gate Confusion Matrix (Test)")
+        ax.set_title(f"Evidence Gate Confusion Matrix (Test, {model_label})")
         fig.tight_layout()
         fig.savefig(out_dir / "confusion_matrix.png", dpi=150)
         plt.close(fig)
@@ -337,14 +306,65 @@ def run_calibration(
     cal_final.fit(X_dev, y_dev)
     cal_test_probs = cal_final.predict_proba(X_test)[:, 1]
 
-    # Write threshold table CSV (dev split for LR)
+    # Predefined dev-only selection between probabilistic classifiers:
+    # 1) Highest 5-fold GroupKFold OOF answerability F1
+    # 2) Lowest 5-fold GroupKFold OOF Brier score (better probability calibration)
+    # 3) Simpler model (ordinary LR over nested Platt-scaled LR) on exact tie
+    lr_brier_dev = float(brier_score_loss(y_dev, lr_oof))
+    cal_brier_dev = float(brier_score_loss(y_dev, cal_oof))
+    candidates = [
+        {
+            "name": "logistic_regression",
+            "scoring_method": "logistic_regression_v2",
+            "label": "Logistic Regression",
+            "dev_f1": float(lr_dev_best["answerability_f1"]),
+            "dev_brier": lr_brier_dev,
+            "complexity": 0,
+            "threshold": float(lr_best_t),
+            "model": lr_final,
+            "test_probs": lr_test_probs,
+            "is_calibrated_probability": False,
+        },
+        {
+            "name": "calibrated_lr",
+            "scoring_method": "calibrated_lr_v2",
+            "label": "Calibrated LR",
+            "dev_f1": float(cal_dev_best["answerability_f1"]),
+            "dev_brier": cal_brier_dev,
+            "complexity": 1,
+            "threshold": float(cal_best_t),
+            "model": cal_final,
+            "test_probs": cal_test_probs,
+            "is_calibrated_probability": True,
+        },
+    ]
+    selected = sorted(
+        candidates,
+        key=lambda c: (-c["dev_f1"], c["dev_brier"], c["complexity"]),
+    )[0]
+    selection_rationale = (
+        f"Selected '{selected['name']}' strictly on dev 5-fold GroupKFold OOF CV using "
+        "predefined criteria (max F1, tie-break min Brier, then simplicity). "
+        f"logistic_regression: F1={lr_dev_best['answerability_f1']:.4f}, Brier={lr_brier_dev:.4f}; "
+        f"calibrated_lr: F1={cal_dev_best['answerability_f1']:.4f}, Brier={cal_brier_dev:.4f}. "
+        "Held-out test results were NOT used for model selection."
+    )
+    logger.info("%s", selection_rationale)
+
+    # Write threshold table CSV (dev split for selected model's LR family)
     with (out_dir / "threshold_table.csv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(lr_table[0].keys()))
         writer.writeheader()
         writer.writerows(lr_table)
 
-    # Save plots on held-out test set (evaluated ONCE)
-    _save_plots(y_test, cal_test_probs, cal_test_probs < cal_best_t, out_dir)
+    # Save plots for the selected model on held-out test set (evaluated ONCE)
+    _save_plots(
+        y_test,
+        selected["test_probs"],
+        selected["test_probs"] < selected["threshold"],
+        out_dir,
+        model_label=selected["label"],
+    )
 
     report = {
         "dataset": str(ds_path.name),
@@ -352,6 +372,15 @@ def run_calibration(
         "test_n": len(test_rows),
         "feature_extraction_seconds": round(elapsed_s, 2),
         "feature_names": FEATURE_NAMES,
+        "selected_model": selected["name"],
+        "selected_scoring_method": selected["scoring_method"],
+        "selected_threshold": round(selected["threshold"], 4),
+        "selection_criteria": [
+            "1. Highest dev 5-fold GroupKFold OOF answerability F1",
+            "2. Lowest dev 5-fold GroupKFold OOF Brier score",
+            "3. Simpler model (ordinary LR over nested Platt-scaled LR) on tie",
+        ],
+        "selection_rationale": selection_rationale,
         "feature_distributions_dev": feat_dist,
         "false_refusal_analysis_dev": _classify_false_refusals(dev_rows),
         "dev_cv_results": {
@@ -360,11 +389,11 @@ def run_calibration(
             "cross_encoder_logit_dev_tuned": ce_dev_best,
             "logistic_regression_oof": {
                 **lr_dev_best,
-                "brier_score": round(float(brier_score_loss(y_dev, lr_oof)), 4),
+                "brier_score": round(lr_brier_dev, 4),
             },
             "calibrated_lr_oof": {
                 **cal_dev_best,
-                "brier_score": round(float(brier_score_loss(y_dev, cal_oof)), 4),
+                "brier_score": round(cal_brier_dev, 4),
             },
         },
         "held_out_test_results": {
@@ -384,11 +413,38 @@ def run_calibration(
         },
         "note": (
             "All thresholds and models were fit strictly on dev using GroupKFold CV. "
+            "Model selection among probabilistic classifiers used only dev OOF F1, Brier score, and simplicity. "
             "Test results reflect a single evaluation pass on the isolated test split."
         ),
     }
 
     (out_dir / "evidence_calibration.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    # Persist the dev-selected Logistic Regression artifact
+    try:
+        import joblib
+
+        artifact = {
+            "model": selected["model"],
+            "threshold": float(selected["threshold"]),
+            "feature_names": FEATURE_NAMES,
+            "scoring_method": selected["scoring_method"],
+            "is_calibrated_probability": selected["is_calibrated_probability"],
+            "supported_modes": ["hybrid_rerank"],
+            "trained_on": f"{ds_path.name}:dev (n={len(dev_rows)})",
+            "selected_model": selected["name"],
+            "selection_criteria": "dev_oof_f1 > min_dev_oof_brier > simplicity",
+        }
+        joblib.dump(artifact, out_dir / "evidence_lr_model.joblib")
+        logger.info(
+            "Saved live evidence classifier artifact (%s, t=%.4f) to %s",
+            selected["scoring_method"],
+            selected["threshold"],
+            out_dir / "evidence_lr_model.joblib",
+        )
+    except Exception as exc:
+        logger.warning("Could not save evidence_lr_model.joblib: %s", exc)
+
     return report
 
 
